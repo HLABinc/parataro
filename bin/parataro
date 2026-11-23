@@ -1,0 +1,94 @@
+#!/bin/sh
+# parataro 試験版の運用コマンド(コード3)。Mac でも NAS のコンテナでも同じ流儀で使う。
+#   setup     run/home を作る(設定と文書を置き、.env から秘密情報を移す、許可リストを作る)
+#   start     gateway を前景で起動する
+#   stop      全体停止(投稿しない・起床しない)。gateway は動いたまま
+#   resume    全体停止を解く
+#   status    稼働確認(Slack 接続、モデル到達、見回りの最終成功時刻)
+#   allowlist ワークスペースのメンバーから許可リストを作り直す
+#   test      単体テスト
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+HOME_DIR=${PARATARO_HOME:-$ROOT/run/home}
+export HERMES_HOME="$HOME_DIR"
+HERMES=${HERMES_BIN:-hermes}
+
+envval() { sed -n "s/^$1=//p" "$2" | tail -1 | tr -d '"'; }
+
+link() {  # 文書とコードはリポジトリを正とし、run/home からはリンクで見る
+  mkdir -p "$(dirname "$2")"
+  rm -rf "$2"
+  ln -s "$1" "$2"
+}
+
+setup() {
+  mkdir -p "$HOME_DIR/plugins" "$HOME_DIR/hooks" "$HOME_DIR/skills"
+  link "$ROOT/hermes/home/config.yaml" "$HOME_DIR/config.yaml"
+  link "$ROOT/hermes/home/SOUL.md" "$HOME_DIR/SOUL.md"
+  link "$ROOT/hermes/home/parataro" "$HOME_DIR/parataro"
+  link "$ROOT/hermes/plugins/parataro" "$HOME_DIR/plugins/parataro"
+  link "$ROOT/hermes/hooks/parataro-reactions" "$HOME_DIR/hooks/parataro-reactions"
+  for s in "$ROOT"/hermes/home/skills/*/; do link "$s" "$HOME_DIR/skills/$(basename "$s")"; done
+  if [ -d "${FAST_RECEIPT_DIR:-$ROOT/../fast-recipt}/skill" ]; then
+    link "${FAST_RECEIPT_DIR:-$ROOT/../fast-recipt}/skill" "$HOME_DIR/skills/expense-form"
+  fi
+  ENV="$HOME_DIR/.env"
+  if [ ! -f "$ENV" ]; then
+    [ -f "$ROOT/.env" ] || { echo "プロジェクトの .env がありません" >&2; exit 1; }
+    umask 077
+    {
+      echo "SLACK_BOT_TOKEN=$(envval slack_bot_token "$ROOT/.env")"
+      echo "SLACK_APP_TOKEN=$(envval slack_app_level_token "$ROOT/.env")"
+    } > "$ENV"
+  fi
+  # 足りない値だけ足す(既にあるものは触らない)
+  add() { grep -q "^$1=" "$ENV" || echo "$1=$2" >> "$ENV"; }
+  add PARATARO_MODEL_BASE_URL "${PARATARO_MODEL_BASE_URL:-http://127.0.0.1:10100/v1}"
+  add PARATARO_MODEL_API_KEY "${PARATARO_MODEL_API_KEY:-local-proxy}"
+  add SLACK_ALLOWED_CHANNELS "${PARATARO_CHANNELS:-C0B6G30MLF9}"
+  add PARATARO_ADMINS "${PARATARO_ADMINS:-}"
+  add PARATARO_OPS_CHANNEL "${PARATARO_OPS_CHANNEL:-}"
+  add PARATARO_MONTHLY_TOKEN_CAP "${PARATARO_MONTHLY_TOKEN_CAP:-20000000}"
+  chmod 600 "$ENV"
+  allowlist
+  echo "setup ok: $HOME_DIR"
+}
+
+allowlist() {  # 利用者の許可リストはワークスペースのメンバー一覧から作る(コード2)
+  ENV="$HOME_DIR/.env"
+  TOKEN=$(envval SLACK_BOT_TOKEN "$ENV")
+  USERS=$(SLACK_BOT_TOKEN="$TOKEN" python3 - <<'EOF'
+import json, os, urllib.request, urllib.parse
+out, cursor = [], ""
+while True:
+    q = urllib.parse.urlencode({"limit": 200, **({"cursor": cursor} if cursor else {})})
+    req = urllib.request.Request("https://slack.com/api/users.list?" + q,
+                                 headers={"Authorization": "Bearer " + os.environ["SLACK_BOT_TOKEN"]})
+    d = json.load(urllib.request.urlopen(req, timeout=20))
+    if not d.get("ok"):
+        raise SystemExit("users.list: " + str(d.get("error")))
+    out += [u["id"] for u in d["members"]
+            if not u.get("deleted") and not u.get("is_bot") and not u.get("is_restricted") and u["id"] != "USLACKBOT"]
+    cursor = (d.get("response_metadata") or {}).get("next_cursor")
+    if not cursor:
+        break
+print(",".join(out))
+EOF
+)
+  tmp="$ENV.tmp"
+  grep -v "^SLACK_ALLOWED_USERS=" "$ENV" > "$tmp" || true
+  echo "SLACK_ALLOWED_USERS=$USERS" >> "$tmp"
+  mv "$tmp" "$ENV"; chmod 600 "$ENV"
+  echo "allowlist: $(echo "$USERS" | tr ',' '\n' | grep -c .) users"
+}
+
+case "${1:-}" in
+  setup) setup ;;
+  allowlist) allowlist ;;
+  start) shift; exec "$HERMES" gateway run --accept-hooks "$@" ;;
+  stop) touch "$HOME_DIR/parataro.stopped"; echo "stopped (投稿・起床を止めました)" ;;
+  resume) rm -f "$HOME_DIR/parataro.stopped"; echo "resumed" ;;
+  status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" ;;
+  test) cd "$ROOT" && exec python3 -m unittest discover -s tests -v ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac

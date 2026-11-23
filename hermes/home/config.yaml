@@ -1,0 +1,74 @@
+# parataro 試験版の Hermes 設定。HERMES_HOME=run/home で動かす(普段の ~/.hermes とは別)。
+# 秘密情報は run/home/.env に置く(bin/parataro setup がプロジェクトの .env から作る)。
+
+_config_version: 53
+
+model:
+  default: "anthropic/claude-sonnet-5-5"
+  provider: "custom"
+  base_url: "${PARATARO_MODEL_BASE_URL}"
+  api_key: "${PARATARO_MODEL_API_KEY}"
+
+timezone: "Asia/Tokyo"
+
+# A1: Hermes 標準の記憶・会話検索・自動学習を止める。記憶は Canvas だけ。
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  nudge_interval: 0
+skills:
+  creation_nudge_interval: 0
+  write_approval: true
+  project_discovery: false
+curator:
+  enabled: false
+auxiliary:
+  background_review:
+    enabled: false
+agent:
+  disabled_toolsets: [memory, session_search, terminal, file, code_execution, browser, computer_use,
+                      cronjob, delegation, image_gen, tts, kanban]
+
+# Slack 面で使える道具。シェル・ファイル・コード実行・ブラウザは持たせない(e)。
+platform_toolsets:
+  slack: [parataro, web, vision, clarify, skills, todo]
+  cron: [parataro, web, vision, skills, todo]
+
+# A3: スレッドもユーザーごとのセッションにする。グループ DM はプラグインがチャンネル扱いに直す。
+group_sessions_per_user: true
+thread_sessions_per_user: true
+
+plugins:
+  enabled: [parataro]
+  hook_callback_timeout: 60
+
+cron:
+  max_parallel_jobs: 4
+  allow_agent_scheduling: false
+
+sessions:
+  auto_prune: true
+  retention_days: 30
+
+slack:
+  require_mention: true
+  unauthorized_dm_behavior: "ignore"
+  reaction_triggers: false
+
+platforms:
+  slack:
+    allow_silence: true  # 自発実行や parataro_post の後の [SILENT] をそのまま黙らせる
+    extra:
+      reply_in_thread: true
+      unfurl_links: false
+      allow_bots: "none"
+      # 120人に Hermes の管理コマンドを見せない。管理者だけが全コマンドを使える。
+      allow_admin_from: "${PARATARO_ADMINS}"
+      user_allowed_commands: [new, stop]
+      group_allow_admin_from: "${PARATARO_ADMINS}"
+      group_user_allowed_commands: [new, stop]
+      suggested_prompts:
+        title: "parataro"
+        prompts:
+          - {title: "私について何を覚えている?", message: "私について何を覚えている? 何に使った?"}
+          - {title: "リマインドして", message: "明日の朝9時に〇〇をリマインドして"}

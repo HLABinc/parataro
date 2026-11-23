@@ -1,0 +1,726 @@
+"""parataro: シモキタカレッジ試験版エージェントの Hermes プラグイン。
+
+ここに置くのは「文書ではモデルにできないこと」だけ(設計 3.4 の a〜g)。
+振る舞いの値(頻度、時間帯、待ち時間、絵文字の意味、文面)はコードに書かない。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import context as C
+from . import slack
+from .store import Store, iso
+
+log = logging.getLogger("parataro")
+
+# 道具がなければ手が出ない(e)。Slack 面ではこれらを呼ばせない。config の platform_toolsets でも外しているが二重に止める。
+DENIED_TOOLS = {
+    "terminal", "process_manage", "execute_code", "read_file", "write_file", "patch", "search_files",
+    "memory", "session_search", "skill_manage", "cronjob_manage", "delegate_task", "computer_use",
+    "browser_cdp", "browser_dialog", "browser_exec", "browser_vault", "image_generate", "text_to_speech",
+}
+PATROL_PROMPT = "[parataro:patrol]"
+TIMER_PROMPT = "[parataro:timer]"
+LOCK_LEASE_SECONDS = 20 * 60  # 落ちた実行がロックを握り続けないための上限(g の安全弁)
+LOCK_WAIT_SECONDS = 40  # pre_llm_call は Hermes のフック時間制限内で返す必要がある(config の hook_callback_timeout より短く)
+
+
+def _home() -> Path:
+    from hermes_constants import get_hermes_home
+    return get_hermes_home()
+
+
+def _stopped() -> bool:
+    return (_home() / "parataro.stopped").exists()
+
+
+@dataclass
+class Run:
+    run_id: str
+    trigger: str  # message | patrol | timer
+    ctx: C.RunContext
+    started_at: float
+    lock_key: str | None = None
+    thread_seen_ts: str = "0"  # この実行が読んだ時点の最新の投稿
+    canvas_ids: dict = field(default_factory=dict)  # role -> canvas_id
+
+
+class Plugin:
+    def __init__(self, hermes_ctx):
+        self.hctx = hermes_ctx
+        self._store: Store | None = None
+        self._runs: dict[str, Run] = {}
+        self._bot_user: str | None = None
+        self._canvas_cache: dict[str, tuple[float, str]] = {}  # canvas_id -> (updated, content)。本文はメモリだけ
+        self._canvas_locks: dict[str, threading.Lock] = {}
+        self._thread_locks: dict[str, tuple[str, float]] = {}
+        self._cv = threading.Condition()
+        self._mu = threading.Lock()
+
+    # ------------------------------------------------------------------ 基盤
+    @property
+    def store(self) -> Store:
+        if self._store is None:
+            from plugins.plugin_storage import plugin_data_dir
+            self._store = Store(plugin_data_dir("parataro") / "data.db")
+        return self._store
+
+    @property
+    def bot_user(self) -> str:
+        if self._bot_user is None:
+            self._bot_user = slack.call("auth.test")["user_id"]
+        return self._bot_user
+
+    def _run_for(self, session_id: str | None) -> Run:
+        run = self._runs.get(session_id or "")
+        if run is None:
+            raise PermissionError("この実行のコンテキストが確定していません")
+        return run
+
+    def _doc(self, name: str) -> str:
+        p = _home() / "parataro" / name
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    # ------------------------------------------------------------------ コード4: 確定
+    def _resolve(self, user_message) -> tuple[C.RunContext, str]:
+        from gateway.session_context import get_session_env
+        cron = self.hctx.current_cron_execution()
+        if cron is not None:
+            job = cron.job_id
+            p = self.store.one("SELECT * FROM patrols WHERE job_id=?", (job,))
+            if p is not None:
+                info = slack.channel_info(p["space"])
+                return C.resolve(chat_id=p["space"], chat_type="group", user_id=None, thread_id=None,
+                                 message_text=None, channel_info=info, scheduled=True), "patrol"
+            t = self.store.one("SELECT * FROM timers WHERE job_id=?", (job,))
+            if t is None:
+                raise PermissionError(f"未登録の定期実行 {job}")
+            if t["space"]:  # 後日実行は依頼の続き。実行時点の CoC を読み直す(C7)
+                info = slack.channel_info(t["space"])
+                ctx = C.resolve(chat_id=t["space"], chat_type="group", user_id=t["requester"],
+                                thread_id=t["thread_ts"], message_text=None, channel_info=info, scheduled=False)
+            else:
+                ctx = C.RunContext(kind=C.DM, requester=t["requester"], space=None, thread_ts=t["thread_ts"],
+                                   personal_canvas_owner=t["requester"])
+            return ctx, "timer"
+        chat_id = get_session_env("HERMES_SESSION_CHAT_ID")
+        chat_type = get_session_env("HERMES_SESSION_CHAT_TYPE")
+        user = get_session_env("HERMES_SESSION_ACTOR_ID") or get_session_env("HERMES_SESSION_USER_ID")
+        thread = get_session_env("HERMES_SESSION_THREAD_ID") or None
+        if get_session_env("HERMES_SESSION_PLATFORM") != "slack" or not chat_id:
+            raise PermissionError("Slack 以外からの実行")
+        info = None if chat_id.startswith("D") else slack.channel_info(chat_id)
+        text = user_message if isinstance(user_message, str) else ""
+        viewing = C.viewing_channel(text)
+        member = bool(viewing) and slack.is_member(viewing, user)
+        return C.resolve(chat_id=chat_id, chat_type=chat_type, user_id=user, thread_id=thread,
+                         message_text=text, channel_info=info, scheduled=False,
+                         viewing_is_member=member), "message"
+
+    def _canvas_of(self, owner: str | None) -> str | None:
+        if not owner:
+            return None
+        r = self.store.one("SELECT canvas_id FROM canvases WHERE owner=?", (owner,))
+        return r["canvas_id"] if r else None
+
+    def _read_canvas(self, canvas_id: str) -> tuple[str, dict]:
+        """変わっていなければ読み直さない(E4)。本文はメモリにだけ置く。"""
+        meta = slack.file_meta(canvas_id)
+        updated = float(meta.get("updated") or meta.get("timestamp") or 0)
+        hit = self._canvas_cache.get(canvas_id)
+        if hit and hit[0] == updated:
+            content = hit[1]
+        else:
+            content = slack.canvas_content(canvas_id)
+            self._canvas_cache[canvas_id] = (updated, content)
+        return content, {"id": canvas_id, "updated": iso(updated) if updated else None, "chars": len(content),
+                         "permalink": meta.get("permalink")}
+
+    # ------------------------------------------------------------------ hooks
+    def pre_gateway_dispatch(self, event=None, **_):
+        if _stopped():
+            return {"action": "skip", "reason": "parataro stopped"}
+        src = getattr(event, "source", None)
+        raw = getattr(event, "raw_message", None) or {}
+        # グループ DM は Hermes の既定だと参加者全員で1セッションを共有する(A3)。
+        # 個人 Canvas を読んだ履歴を他の参加者に見せないため、チャンネルと同じ「人ごと」のセッションにする。
+        if src is not None and raw.get("channel_type") == "mpim":
+            src.chat_type = "group"
+            src.shared_session = False
+        return None
+
+    def pre_llm_call(self, session_id=None, user_message=None, conversation_history=None, **_):
+        try:
+            return self._pre_llm_call(session_id, user_message)
+        except Exception as e:  # 確定に失敗したら Canvas を1枚も読ませずに止める(コード4)
+            log.exception("parataro: context resolution failed")
+            self._runs.pop(session_id or "", None)
+            return {"action": "block", "message": f"(parataro: 準備に失敗したため応答を止めました: {type(e).__name__})"}
+
+    def _pre_llm_call(self, session_id, user_message):
+        ctx, trigger = self._resolve(user_message)
+        now = time.time()
+        if trigger != "message":
+            if _stopped():
+                return {"action": "block", "message": "[SILENT] stopped"}
+            cap = int(os.environ.get("PARATARO_MONTHLY_TOKEN_CAP") or 0)
+            if cap and self.store.month_tokens() >= cap:
+                self._notify_ops_once("cap", f"parataro: 今月の使用量が上限 {cap} tokens に達したため、自発的な起床を止めています。")
+                return {"action": "block", "message": "[SILENT] monthly cap"}
+
+        facts: dict = {"now": time.strftime("%Y-%m-%d %H:%M (%a) %Z"), "trigger": trigger, **ctx.to_dict()}
+        if trigger == "patrol":
+            activity = self._patrol_activity(ctx.space)
+            if activity is None:  # 新着がなければモデルを起こさない(E2)
+                return {"action": "block", "message": "[SILENT] no new activity"}
+            facts["new_activity"] = activity
+
+        personal = self._canvas_of(ctx.personal_canvas_owner)
+        space = self._canvas_of(ctx.space_canvas_of)
+        ctx = C.with_canvases(ctx, personal, space)
+        run = Run(run_id=f"{session_id}:{int(now * 1000)}", trigger=trigger, ctx=ctx, started_at=now)
+
+        # 同じスレッドへの実行は1つずつ(g)。前の実行が終わるまで待ち、終わってから読む。
+        if ctx.space or ctx.requester:
+            key = f"{ctx.space or ctx.requester}:{ctx.thread_ts or '-'}"
+            waited = self._acquire(key, session_id, LOCK_WAIT_SECONDS)
+            if waited is None:
+                if trigger != "message":  # 見回りは次の回に回す
+                    return {"action": "block", "message": "[SILENT] busy"}
+                facts["another_run_in_progress_on_this_thread"] = True
+            else:
+                run.lock_key = key
+            if waited and ctx.space and ctx.thread_ts:
+                newer = [m for m in slack.replies(ctx.space, ctx.thread_ts)
+                         if float(m.get("ts", 0)) >= now - waited]
+                facts["posted_while_waiting"] = [_brief(m) for m in newer]
+
+        blocks = [_fence("facts", json.dumps(facts, ensure_ascii=False, indent=1))]
+        records = []
+        if personal and ctx.personal_canvas_owner:
+            body, meta = self._read_canvas(personal)
+            run.canvas_ids["personal"] = personal
+            records.append({**meta, "role": "personal"})
+            blocks.append(_fence(f"personal canvas of <@{ctx.personal_canvas_owner}> {json.dumps(meta)}", body))
+        elif ctx.personal_canvas_owner:
+            blocks.append(_fence("personal canvas", "(まだない)"))
+        if space and ctx.space_canvas_of:
+            body, meta = self._read_canvas(space)
+            run.canvas_ids["space"] = space
+            records.append({**meta, "role": "space"})
+            blocks.append(_fence(f"space canvas (CoC) of <#{ctx.space_canvas_of}> {json.dumps(meta)}", body))
+        elif ctx.space_canvas_of:
+            blocks.append(_fence("space canvas (CoC)", "(まだない。下の既定 CoC で動く)"))
+            blocks.append(_fence("default CoC", self._doc("default-coc.md")))
+        if ctx.space:
+            facts["proactive_posts"] = self.store.proactive_stats(ctx.space, None)
+            facts["space_tokens_this_month"] = self.store.month_tokens(ctx.space)
+            blocks[0] = _fence("facts", json.dumps(facts, ensure_ascii=False, indent=1))
+
+        self._runs[session_id] = run
+        self.store.start_run(run.run_id, trigger, ctx.to_dict(),
+                             [{"id": r["id"], "role": r["role"], "updated": r["updated"]} for r in records])
+        return {"context": "\n\n".join(blocks)}
+
+    def pre_tool_call(self, tool_name=None, **_):
+        if tool_name in DENIED_TOOLS:
+            return {"action": "block", "message": f"{tool_name} はこの Bot では使えません"}
+        return None
+
+    def post_tool_call(self, tool_name=None, session_id=None, **_):
+        run = self._runs.get(session_id or "")
+        if run:
+            self.store.add_tool(run.run_id, tool_name or "?")
+
+    def post_api_request(self, session_id=None, usage=None, **_):
+        run = self._runs.get(session_id or "")
+        if not usage:
+            return
+        tin = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        tout = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        ctx = run.ctx if run else None
+        self.store.add_usage(run.run_id if run else None, (ctx.space if ctx else None) or "-",
+                             (ctx.requester if ctx else None) or "-", tin, tout)
+
+    def on_session_end(self, session_id=None, **_):
+        run = self._runs.pop(session_id or "", None)
+        if run is None:
+            return
+        if run.lock_key:
+            self._release(run.lock_key, session_id)
+        if run.trigger == "message":  # Hermes が返した応答の投稿 ID を記録に残す(コード6)
+            threading.Thread(target=self._record_replies, args=(run,), daemon=True).start()
+
+    # ------------------------------------------------------------------ コード11: 直列化
+    def _acquire(self, key: str, owner: str, timeout: float | None = None) -> float | None:
+        """取れたら待った秒数、timeout までに取れなければ None。"""
+        start = time.time()
+        with self._cv:
+            while True:
+                held = self._thread_locks.get(key)
+                if held is None or held[0] == owner or time.time() - held[1] > LOCK_LEASE_SECONDS:
+                    self._thread_locks[key] = (owner, time.time())
+                    return time.time() - start
+                if timeout is not None and time.time() - start >= timeout:
+                    return None
+                self._cv.wait(timeout=1)
+
+    def _release(self, key: str, owner: str) -> None:
+        with self._cv:
+            if self._thread_locks.get(key, (None,))[0] == owner:
+                del self._thread_locks[key]
+            self._cv.notify_all()
+
+    def _canvas_lock(self, canvas_id: str) -> threading.Lock:
+        with self._mu:
+            return self._canvas_locks.setdefault(canvas_id, threading.Lock())
+
+    # ------------------------------------------------------------------ コード6: 記録
+    def _record_replies(self, run: Run) -> None:
+        time.sleep(8)  # 応答の配信が終わるのを待つ
+        try:
+            chat = run.ctx.space
+            if chat is None:
+                return self._record_dm_replies(run)
+            msgs = slack.replies(chat, run.ctx.thread_ts) if run.ctx.thread_ts else slack.history_since(chat, str(run.started_at))
+            for m in msgs:
+                if m.get("user") == self.bot_user and float(m["ts"]) >= run.started_at:
+                    self.store.record_post(chat, m["ts"], run.run_id, run.ctx.thread_ts, run.ctx.requester, False)
+        except Exception:
+            log.warning("parataro: could not record reply ids", exc_info=True)
+
+    def _record_dm_replies(self, run: Run) -> None:
+        dm = slack.call("conversations.open", users=run.ctx.requester)["channel"]["id"]
+        msgs = slack.replies(dm, run.ctx.thread_ts) if run.ctx.thread_ts else slack.history_since(dm, str(run.started_at))
+        for m in msgs:
+            if m.get("user") == self.bot_user and float(m["ts"]) >= run.started_at:
+                self.store.record_post(dm, m["ts"], run.run_id, run.ctx.thread_ts, run.ctx.requester, False)
+
+    def _notify_ops_once(self, key: str, text: str) -> None:
+        month_key = f"notified:{key}:{time.strftime('%Y-%m')}"
+        if self.store.get(month_key):
+            return
+        self.store.put(month_key, True)
+        target = os.environ.get("PARATARO_OPS_CHANNEL")
+        log.warning(text)
+        if target:
+            try:
+                slack.call("chat.postMessage", channel=target, text=text)
+            except Exception:
+                log.warning("parataro: ops notify failed", exc_info=True)
+
+    # ------------------------------------------------------------------ コード7: 見回りの新着判定
+    def _patrol_activity(self, space: str) -> dict | None:
+        p = self.store.one("SELECT watermark, reaction_watermark FROM patrols WHERE space=?", (space,))
+        wm, rwm = (p["watermark"], p["reaction_watermark"]) if p else ("0", 0.0)
+        msgs = slack.history_since(space, str(float(wm) - 7 * 86400) if float(wm) else "0", limit=100)
+        bot = self.bot_user
+        new, threads = [], []
+        latest = float(wm)
+        for m in msgs:
+            ts = float(m.get("ts", 0))
+            lr = float(m.get("latest_reply") or 0)
+            human = m.get("user") != bot and not m.get("bot_id")
+            if ts > float(wm) and human:
+                new.append(_brief(m))
+            if lr > float(wm):
+                threads.append(_brief(m))
+            latest = max(latest, ts, lr)
+        reactions = [dict(r) for r in self.store.x(
+            "SELECT ts, user, reaction, added, at FROM reactions WHERE channel=? AND at>? AND user!=?",
+            (space, rwm, bot))]
+        if not new and not threads and not reactions:
+            return None
+        self.store.x("UPDATE patrols SET watermark=?, reaction_watermark=? WHERE space=?",
+                     (f"{latest:.6f}", time.time(), space))
+        for r in reactions:
+            r["at"] = iso(r["at"])
+        return {"since": iso(float(wm)) if float(wm) else None, "new_messages": new,
+                "threads_with_new_replies": threads, "reactions": reactions}
+
+    # ------------------------------------------------------------------ 道具
+    def tool_canvas_read(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        cid = args.get("canvas_id") or ""
+        if cid not in run.ctx.readable_canvas_ids:
+            return _ok({"found": False})  # この実行で読ませると決めていない Canvas は返さない(c)
+        body, meta = self._read_canvas(cid)
+        return _ok({"found": True, **meta, "content": body})
+
+    def tool_delivery_prefs(self, args, session_id=None, **_):
+        self._run_for(session_id)
+        user = args.get("user_id") or ""
+        cid = self._canvas_of(user) if re.fullmatch(r"[UW][A-Z0-9]+", user) else None
+        if not cid:
+            return _ok({"found": False})
+        body, _meta = self._read_canvas(cid)
+        heading = os.environ.get("PARATARO_DELIVERY_HEADING", "届け方")
+        return _ok({"found": True, "section": C.section(body, heading)})  # 他人の Canvas は届け方の節だけ
+
+    def _writable(self, run: Run, target: str) -> tuple[str | None, str | None]:
+        """(canvas_id, owner) 個人は依頼者本人のものだけ、Space は今いる Space のものだけ。"""
+        if target == "personal":
+            if not run.ctx.requester or run.ctx.personal_canvas_owner != run.ctx.requester:
+                raise PermissionError("この実行では個人 Canvas に書けません")
+            return self._canvas_of(run.ctx.requester), run.ctx.requester
+        if target == "space":
+            if not run.ctx.space or not run.ctx.can_post_to_space:
+                raise PermissionError("この実行では Space Canvas に書けません")
+            return self._canvas_of(run.ctx.space), run.ctx.space
+        raise ValueError("target は personal か space")
+
+    def tool_canvas_create(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        target = args.get("target")
+        existing, owner = self._writable(run, target)
+        if existing:
+            return _ok({"created": False, "canvas_id": existing})
+        if target == "personal":
+            md = args.get("markdown") or self._doc("personal-template.md")
+            cid = self._create_personal(owner, md)
+        else:
+            md = args.get("markdown") or self._doc("default-coc.md")  # 既定 CoC を複製して育てる
+            cid = self._create_space(owner, run.ctx.kind, md, args.get("title"))
+        self.store.x("INSERT INTO canvases(owner,canvas_id,role,created_at) VALUES(?,?,?,?)",
+                     (owner, cid, target, time.time()))
+        run.ctx = C.with_canvases(run.ctx, *(
+            (cid, self._canvas_of(run.ctx.space_canvas_of)) if target == "personal"
+            else (self._canvas_of(run.ctx.personal_canvas_owner), cid)))
+        meta = slack.file_meta(cid)
+        return _ok({"created": True, "canvas_id": cid, "permalink": meta.get("permalink")})
+
+    def _create_personal(self, user: str, md: str) -> str:
+        dm = slack.call("conversations.open", users=user)["channel"]["id"]
+        try:  # DM のタブとして作ると本人が編集できる
+            return slack.call("canvases.create", title="parataro メモ", channel_id=dm,
+                              document_content={"type": "markdown", "markdown": md})["canvas_id"]
+        except slack.SlackError:
+            cid = slack.call("canvases.create", title="parataro メモ",
+                             document_content={"type": "markdown", "markdown": md})["canvas_id"]
+            link = slack.file_meta(cid).get("permalink")
+            slack.call("chat.postMessage", channel=dm, text=link)  # access.set の前に本人へ共有が要る
+            slack.call("canvases.access.set", canvas_id=cid, access_level="write", user_ids=[user])
+            return cid
+
+    def _create_space(self, space: str, kind: str, md: str, title: str | None) -> str:
+        title = title or "parataro CoC"
+        doc = {"type": "markdown", "markdown": md}
+        if kind != C.GROUP_DM:
+            try:
+                return slack.call("conversations.canvases.create", channel_id=space, title=title,
+                                  document_content=doc)["canvas_id"]
+            except slack.SlackError as e:
+                if e.error != "channel_canvas_already_exists":
+                    raise
+        # グループ DM(や既にチャンネル Canvas がある場)は単独 Canvas を作り、参加者を1人ずつ共有先にする(C9)
+        cid = slack.call("canvases.create", title=title, document_content=doc)["canvas_id"]
+        link = slack.file_meta(cid).get("permalink")
+        slack.call("chat.postMessage", channel=space, text=link)
+        humans = [u for u in slack.members(space) if u != self.bot_user]
+        for i in range(0, len(humans), 20):
+            slack.call("canvases.access.set", canvas_id=cid, access_level="write", user_ids=humans[i:i + 20])
+        return cid
+
+    def tool_canvas_write(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        cid, _owner = self._writable(run, args.get("target"))
+        if not cid:
+            return _err("Canvas がまだありません。先に parataro_canvas_create を呼んでください")
+        op = args.get("operation")
+        md = args.get("markdown") or ""
+        heading = args.get("section_heading")
+        with self._canvas_lock(cid):  # 同じ Canvas への書き込みは1つずつ(g)
+            change: dict = {"operation": op}
+            if op in ("replace", "insert_after", "insert_before", "delete") and heading:
+                secs = slack.call("canvases.sections.lookup", canvas_id=cid,
+                                  criteria={"contains_text": heading}).get("sections", [])
+                if not secs:
+                    return _err(f"見出し「{heading}」が見つかりません")
+                change["section_id"] = secs[0]["id"]
+            elif op in ("insert_after", "insert_before", "delete"):
+                return _err("この操作には section_heading が要ります")
+            if op != "delete":
+                change["document_content"] = {"type": "markdown", "markdown": md}
+            slack.call("canvases.edit", canvas_id=cid, changes=[change])
+            self._canvas_cache.pop(cid, None)
+        return _ok({"written": True, "canvas_id": cid})
+
+    def _resolve_target(self, run: Run, target: str | None, thread_ts: str | None) -> tuple[str, str | None, str | None]:
+        """(channel, thread_ts, recipient)"""
+        if not target or target == "here":
+            if run.ctx.space and run.ctx.can_post_to_space:
+                return run.ctx.space, thread_ts or run.ctx.thread_ts, None
+            if run.ctx.requester:
+                dm = slack.call("conversations.open", users=run.ctx.requester)["channel"]["id"]
+                return dm, thread_ts or run.ctx.thread_ts, run.ctx.requester
+            raise PermissionError("投稿先がありません")
+        if re.fullmatch(r"[UW][A-Z0-9]+", target):
+            dm = slack.call("conversations.open", users=target)["channel"]["id"]
+            return dm, thread_ts, target
+        if re.fullmatch(r"[CG][A-Z0-9]+", target):
+            if run.ctx.kind == C.SPLIT_VIEW and target == run.ctx.viewing:
+                raise PermissionError("split view からは開いているチャンネルに投稿しません")
+            return target, thread_ts, None
+        raise ValueError("target は here / チャンネル ID / ユーザー ID")
+
+    def tool_post(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        if _stopped():
+            return _err("全体停止中のため送りません")
+        channel, thread_ts, recipient = self._resolve_target(run, args.get("target"), args.get("thread_ts"))
+        text = args.get("text") or ""
+        att = args.get("attachment")
+        if att:
+            ts = self._upload(channel, thread_ts, text, att)
+        else:
+            ts = slack.call("chat.postMessage", channel=channel, thread_ts=thread_ts, text=text)["ts"]
+        self.store.record_post(channel, ts, run.run_id, thread_ts, recipient, run.trigger != "message")
+        return _ok({"posted": True, "channel": channel, "ts": ts, "thread_ts": thread_ts})
+
+    def _upload(self, channel, thread_ts, text, att) -> str | None:
+        data = (att.get("content") or "").encode("utf-8")
+        name = att.get("filename") or "file.txt"
+        up = slack.call("files.getUploadURLExternal", form=True, filename=name, length=len(data))
+        urllib.request.urlopen(urllib.request.Request(up["upload_url"], data=data, method="POST"), timeout=30).read()
+        slack.call("files.completeUploadExternal", files=[{"id": up["file_id"], "title": name}],
+                   channel_id=channel, thread_ts=thread_ts, initial_comment=text or None)
+        for _ in range(5):  # 共有メッセージの ts は非同期に決まる
+            shares = slack.file_meta(up["file_id"]).get("shares") or {}
+            for kind in shares.values():
+                for item in (kind.get(channel) or []):
+                    return item.get("ts")
+            time.sleep(1)
+        return None
+
+    def _own_post(self, args) -> tuple[str, str]:
+        ch, ts = args.get("channel") or "", args.get("ts") or ""
+        if not self.store.is_bot_post(ch, ts):
+            raise PermissionError("自分の投稿ではありません")
+        return ch, ts
+
+    def tool_post_edit(self, args, session_id=None, **_):
+        self._run_for(session_id)
+        ch, ts = self._own_post(args)
+        slack.call("chat.update", channel=ch, ts=ts, text=args.get("text") or "")
+        return _ok({"edited": True})
+
+    def tool_post_delete(self, args, session_id=None, **_):
+        self._run_for(session_id)
+        ch, ts = self._own_post(args)
+        slack.call("chat.delete", channel=ch, ts=ts)
+        self.store.x("UPDATE posts SET deleted=1 WHERE channel=? AND ts=?", (ch, ts))
+        return _ok({"deleted": True})
+
+    def tool_thread_read(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        ch = run.ctx.space or run.ctx.space_canvas_of  # split view では開いているチャンネルも読める(本人がメンバーの場合だけ)
+        if not ch:
+            return _err("この実行で読める Space がありません")
+        ts = args.get("thread_ts")
+        msgs = slack.replies(ch, ts) if ts else slack.history_since(ch, str(time.time() - 86400 * int(args.get("days") or 1)))
+        return _ok({"channel": ch, "messages": [_brief(m) for m in msgs]})
+
+    def tool_patrol_set(self, args, session_id=None, **_):
+        from cron import jobs
+        run = self._run_for(session_id)
+        space = run.ctx.space
+        if not space or not run.ctx.can_post_to_space:
+            return _err("見回りは Space の中でだけ設定できます")
+        minutes = args.get("every_minutes")
+        old = self.store.one("SELECT job_id FROM patrols WHERE space=?", (space,))
+        if old:
+            jobs.remove_job(old["job_id"])
+            self.store.x("DELETE FROM patrols WHERE space=?", (space,))
+        if not minutes:
+            return _ok({"patrol": "off"})
+        minutes = max(1, int(minutes))  # Hermes の起床は1分刻み
+        job = jobs.create_job(PATROL_PROMPT, f"every {minutes}m", name=f"parataro patrol {space}",
+                              deliver="local", skills=["parataro-patrol"],
+                              enabled_toolsets=_toolsets(), **_scheduled_model())
+        self.store.x("INSERT INTO patrols(space,job_id,every_minutes,watermark,created_by,created_at)"
+                     " VALUES(?,?,?,?,?,?)", (space, job["id"], minutes, f"{time.time():.6f}",
+                                             run.ctx.requester, time.time()))
+        return _ok({"patrol": f"every {minutes}m", "next_run_at": job.get("next_run_at")})
+
+    def tool_timer_set(self, args, session_id=None, **_):
+        from cron import jobs
+        run = self._run_for(session_id)
+        when, task = args.get("when") or "", (args.get("task") or "").strip()
+        if not task:
+            return _err("task が空です")
+        space = run.ctx.space if run.ctx.can_post_to_space else None
+        if not space and not run.ctx.requester:
+            return _err("宛先がありません")
+        job = jobs.create_job(f"{TIMER_PROMPT} {task}", when, name=f"parataro timer {space or run.ctx.requester}",
+                              deliver="local", enabled_toolsets=_toolsets(), **_scheduled_model())
+        self.store.x("INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
+                     (job["id"], space, args.get("thread_ts") or run.ctx.thread_ts, run.ctx.requester, task,
+                      time.time(), time.time()))
+        return _ok({"timer_id": job["id"], "next_run_at": job.get("next_run_at")})
+
+    def tool_timer_cancel(self, args, session_id=None, **_):
+        from cron import jobs
+        run = self._run_for(session_id)
+        jid = args.get("timer_id") or ""
+        t = self.store.one("SELECT * FROM timers WHERE job_id=?", (jid,))
+        here = run.ctx.space if run.ctx.can_post_to_space else None
+        mine = t is not None and (t["requester"] == run.ctx.requester or (here and t["space"] == here))
+        if not mine:
+            return _ok({"cancelled": False})
+        jobs.remove_job(jid)
+        self.store.x("DELETE FROM timers WHERE job_id=?", (jid,))
+        return _ok({"cancelled": True})
+
+    def tool_timer_list(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        rows = self.store.x("SELECT job_id, space, thread_ts, task FROM timers WHERE requester=? OR (space IS NOT NULL AND space=?)",
+                            (run.ctx.requester or "-", run.ctx.space or "-"))
+        return _ok({"timers": [dict(r) for r in rows]})
+
+    def tool_note(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        return _ok({"noted": self.store.note(run.run_id, (args.get("text") or "")[:2000])})
+
+    def tool_my_records(self, args, session_id=None, **_):
+        """本人の分(依頼者か宛先だった実行)だけを返す(原則6)。"""
+        run = self._run_for(session_id)
+        me = run.ctx.requester
+        if not me:
+            return _err("依頼者のいない実行では使えません")
+        limit = min(int(args.get("limit") or 20), 100)
+        runs = self.store.x(
+            "SELECT DISTINCT r.* FROM runs r LEFT JOIN posts p ON p.run_id=r.id"
+            " WHERE r.requester=? OR p.recipient=? ORDER BY r.started_at DESC LIMIT ?", (me, me, limit))
+        out = []
+        for r in runs:
+            posts = [dict(p) for p in self.store.x("SELECT channel, ts, thread_ts, recipient, proactive, deleted FROM posts WHERE run_id=?", (r["id"],))]
+            for p in posts:
+                p["reactions"] = [dict(x) for x in self.store.x(
+                    "SELECT user, reaction, added FROM reactions WHERE channel=? AND ts=?", (p["channel"], p["ts"]))]
+                p["replies"] = self._replies_after(p)
+            d = dict(r)
+            d["started_at"] = iso(d["started_at"])
+            d["posts"] = posts
+            out.append(d)
+        canvas = self._canvas_of(me)
+        return _ok({"personal_canvas": canvas, "runs": out})
+
+
+    def _replies_after(self, post: dict) -> list[dict]:
+        root = post.get("thread_ts") or post["ts"]
+        try:
+            msgs = slack.replies(post["channel"], root, limit=50)
+        except slack.SlackError:
+            return []
+        return [{"ts": m["ts"], "user": m.get("user")} for m in msgs
+                if float(m["ts"]) > float(post["ts"]) and m.get("user") != self.bot_user]
+
+
+# ---------------------------------------------------------------------- 補助
+def _brief(m: dict) -> dict:
+    out = {"ts": m.get("ts"), "user": m.get("user") or m.get("bot_id"), "text": (m.get("text") or "")[:1500]}
+    if m.get("thread_ts") and m.get("thread_ts") != m.get("ts"):
+        out["thread_ts"] = m["thread_ts"]
+    if m.get("reply_count"):
+        out["reply_count"] = m["reply_count"]
+    if m.get("reactions"):
+        out["reactions"] = [{"name": r["name"], "count": r.get("count"), "users": r.get("users")} for r in m["reactions"]]
+    if m.get("files"):
+        out["files"] = [f.get("name") for f in m["files"]]
+    return out
+
+
+def _fence(title: str, body: str) -> str:
+    return f"<parataro:{title}>\n{body}\n</parataro>"
+
+
+def _ok(d: dict) -> str:
+    return json.dumps({"ok": True, **d}, ensure_ascii=False)
+
+
+def _err(msg: str) -> str:
+    return json.dumps({"ok": False, "error": msg}, ensure_ascii=False)
+
+
+def _toolsets() -> list[str]:
+    raw = os.environ.get("PARATARO_TOOLSETS", "parataro,web,vision,clarify,skills,todo")
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+def _scheduled_model() -> dict:
+    """見回りの最初の判断に使うモデルを本体と別に設定できる(コード12)。値は設定で渡す。"""
+    model = os.environ.get("PARATARO_SCHEDULED_MODEL")
+    return {"model": model, "provider": os.environ.get("PARATARO_SCHEDULED_PROVIDER") or None} if model else {}
+
+
+def _safe(fn):
+    def wrapper(args, **kw):
+        try:
+            return fn(args, **kw)
+        except PermissionError as e:
+            return _err(str(e))
+        except slack.SlackError as e:
+            return _err(f"Slack: {e.error}")
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+def _schema(name, desc, props, required=()):
+    return {"name": name, "description": desc,
+            "parameters": {"type": "object", "properties": props, "required": list(required)}}
+
+
+def register(ctx):
+    p = Plugin(ctx)
+    ctx._parataro = p  # テストと運用スクリプト用
+    for hook in ("pre_gateway_dispatch", "pre_llm_call", "pre_tool_call", "post_tool_call",
+                 "post_api_request", "on_session_end"):
+        ctx.register_hook(hook, getattr(p, hook))
+
+    S = {"type": "string"}
+    tools = [
+        ("parataro_canvas_read", p.tool_canvas_read, "この実行で読むと決まった Canvas を読み直す。それ以外の ID は何も返らない。",
+         {"canvas_id": S}, ["canvas_id"]),
+        ("parataro_delivery_prefs", p.tool_delivery_prefs, "依頼者でない人に連絡する前に、その人の個人 Canvas の「届け方」の節だけを読む。",
+         {"user_id": S}, ["user_id"]),
+        ("parataro_canvas_create", p.tool_canvas_create,
+         "依頼者本人の個人 Canvas(personal)か、今いる Space の Canvas(space)を作る。markdown を省くと雛形で作る。",
+         {"target": {"type": "string", "enum": ["personal", "space"]}, "markdown": S, "title": S}, ["target"]),
+        ("parataro_canvas_write", p.tool_canvas_write,
+         "依頼者本人の個人 Canvas か今いる Space の Canvas を編集する。section_heading で節を指定できる。",
+         {"target": {"type": "string", "enum": ["personal", "space"]},
+          "operation": {"type": "string", "enum": ["insert_at_end", "insert_at_start", "replace", "insert_after", "insert_before", "delete"]},
+          "markdown": S, "section_heading": S}, ["target", "operation"]),
+        ("parataro_post", p.tool_post,
+         "Slack に投稿する。target: here(今いる場。DM なら本人)/チャンネル ID/ユーザー ID。attachment で文字のファイルを添付できる。",
+         {"text": S, "target": S, "thread_ts": S,
+          "attachment": {"type": "object", "properties": {"filename": S, "content": S}}}, ["text"]),
+        ("parataro_post_edit", p.tool_post_edit, "自分の投稿を編集する。", {"channel": S, "ts": S, "text": S}, ["channel", "ts", "text"]),
+        ("parataro_post_delete", p.tool_post_delete, "自分の投稿を取り消す。", {"channel": S, "ts": S}, ["channel", "ts"]),
+        ("parataro_thread_read", p.tool_thread_read, "今いる Space の投稿(thread_ts を渡せばそのスレッド)を読む。",
+         {"thread_ts": S, "days": {"type": "integer"}}),
+        ("parataro_patrol_set", p.tool_patrol_set, "今いる Space の見回り間隔を設定する。every_minutes を省くか 0 で解除。",
+         {"every_minutes": {"type": "integer"}}),
+        ("parataro_timer_set", p.tool_timer_set,
+         "後で自分を起こす。when は 'in 30m' / 'in 2h' / ISO 時刻。task に起きたときの用件を書く。",
+         {"when": S, "task": S, "thread_ts": S}, ["when", "task"]),
+        ("parataro_timer_cancel", p.tool_timer_cancel, "予約したタイマーを取り消す。", {"timer_id": S}, ["timer_id"]),
+        ("parataro_timer_list", p.tool_timer_list, "この場と依頼者の予約中のタイマーを見る。", {}),
+        ("parataro_note", p.tool_note, "この実行の記録に読み取り(リアクションの意味など)を書き足す。", {"text": S}, ["text"]),
+        ("parataro_my_records", p.tool_my_records, "依頼者本人が関わった実行の記録と、Bot の投稿に付いた反応を返す。",
+         {"limit": {"type": "integer"}}),
+    ]
+    for item in tools:
+        name, fn, desc, props = item[:4]
+        req = item[4] if len(item) > 4 else ()
+        ctx.register_tool(name=name, toolset="parataro", schema=_schema(name, desc, props, req), handler=_safe(fn))

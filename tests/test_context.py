@@ -1,0 +1,207 @@
+"""コード4・5・6 の単体テスト。Hermes も Slack もなしで動く。"""
+
+import importlib.util
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parents[1] / "hermes" / "plugins" / "parataro"
+
+
+def load_pkg():
+    spec = importlib.util.spec_from_file_location("parataro", PKG / "__init__.py",
+                                                  submodule_search_locations=[str(PKG)])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["parataro"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+P = load_pkg()
+C = P.C
+
+PUB = {"is_channel": True, "is_private": False}
+PRIV = {"is_channel": True, "is_private": True}
+MPIM = {"is_mpim": True, "is_private": True}
+
+
+class Resolve(unittest.TestCase):
+    def r(self, **kw):
+        base = dict(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="hi",
+                    channel_info=PUB, scheduled=False)
+        base.update(kw)
+        return C.resolve(**base)
+
+    def test_dm_reads_only_personal(self):
+        c = self.r(chat_id="D1", chat_type="dm", channel_info=None)
+        self.assertEqual((c.kind, c.space, c.personal_canvas_owner, c.space_canvas_of), (C.DM, None, "U1", None))
+        self.assertFalse(c.can_post_to_space)
+
+    def test_public_private_groupdm_read_personal_and_space(self):
+        for info, kind in ((PUB, C.PUBLIC), (PRIV, C.PRIVATE), (MPIM, C.GROUP_DM)):
+            c = self.r(channel_info=info)
+            self.assertEqual((c.kind, c.personal_canvas_owner, c.space_canvas_of), (kind, "U1", "C1"))
+            self.assertTrue(c.can_post_to_space)
+
+    def test_unknown_channel_is_treated_as_private(self):
+        self.assertEqual(self.r(channel_info=None).kind, C.PRIVATE)
+
+    def test_split_view_member_reads_viewed_coc_but_cannot_post(self):
+        text = "[Slack app context: user is viewing channel C9]\n\nこれ何?"
+        c = self.r(chat_id="D1", chat_type="dm", channel_info=None, message_text=text, viewing_is_member=True)
+        self.assertEqual((c.kind, c.viewing, c.space_canvas_of, c.space), (C.SPLIT_VIEW, "C9", "C9", None))
+        self.assertFalse(c.can_post_to_space)
+
+    def test_split_view_non_member_does_not_read_coc(self):
+        text = "[Slack app context: user is viewing channel C9]\n\nこれ何?"
+        c = self.r(chat_id="D1", chat_type="dm", channel_info=None, message_text=text, viewing_is_member=False)
+        self.assertIsNone(c.space_canvas_of)
+
+    def test_scheduled_has_no_requester_and_reads_only_space(self):
+        c = self.r(user_id=None, scheduled=True)
+        self.assertEqual((c.kind, c.requester, c.personal_canvas_owner, c.space_canvas_of), (C.SCHEDULED, None, None, "C1"))
+
+    def test_mentions_in_text_never_become_requester(self):
+        c = self.r(message_text="<@U2> の代わりに頼む")
+        self.assertEqual(c.requester, "U1")
+
+    def test_missing_requester_fails(self):
+        with self.assertRaises(ValueError):
+            self.r(user_id=None)
+
+    def test_scheduled_dm_fails(self):
+        with self.assertRaises(ValueError):
+            self.r(chat_id="D1", user_id=None, scheduled=True, channel_info={"is_im": True})
+
+    def test_readable_ids_follow_resolution(self):
+        dm = C.with_canvases(self.r(chat_id="D1", chat_type="dm", channel_info=None), "Fp", "Fs")
+        self.assertEqual(dm.readable_canvas_ids, {"Fp"})
+        sched = C.with_canvases(self.r(user_id=None, scheduled=True), "Fp", "Fs")
+        self.assertEqual(sched.readable_canvas_ids, {"Fs"})
+
+
+class Section(unittest.TestCase):
+    MD = "# メモ\n前文\n## 届け方\n- DM\n- 夜はなし\n### 細かい\nx\n## 好み\n秘密\n"
+
+    def test_only_delivery_section(self):
+        s = C.section(self.MD, "届け方")
+        self.assertIn("DM", s)
+        self.assertIn("細かい", s)
+        self.assertNotIn("秘密", s)
+        self.assertNotIn("前文", s)
+
+    def test_missing_section_is_empty(self):
+        self.assertEqual(C.section(self.MD, "ない"), "")
+
+
+class Tools(unittest.TestCase):
+    """道具が確定したコンテキストの外に出ないこと(Slack はモック)。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        storage = types.ModuleType("plugins.plugin_storage")
+        storage.plugin_data_dir = lambda name: Path(self.tmp.name)
+        sys.modules.setdefault("plugins", types.ModuleType("plugins"))
+        sys.modules["plugins.plugin_storage"] = storage
+        self.home = Path(self.tmp.name)
+        P._home = lambda: self.home
+        self.p = P.Plugin(hermes_ctx=None)
+        self.p._bot_user = "UBOT"
+        self.calls = []
+        self.p._read_canvas = lambda cid: (f"本文 {cid}\n## 届け方\nDM で\n## 秘密\nx", {"id": cid})
+
+        def fake_call(method, **kw):
+            self.calls.append((method, kw))
+            if method == "conversations.open":
+                return {"channel": {"id": "D" + kw["users"]}}
+            return {"ts": "1.0"}
+        P.slack.call = fake_call
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_ctx(self, ctx, sid="s1", trigger="message"):
+        self.p._runs[sid] = P.Run(run_id="r1", trigger=trigger, ctx=ctx, started_at=0)
+        self.p.store.start_run("r1", trigger, ctx.to_dict(), [])
+
+    def test_canvas_read_refuses_undecided_ids(self):
+        ctx = C.with_canvases(C.resolve(chat_id="D1", chat_type="dm", user_id="U1", thread_id=None,
+                                        message_text="", channel_info=None, scheduled=False), "Fmine", None)
+        self.run_ctx(ctx)
+        self.assertTrue(json.loads(self.p.tool_canvas_read({"canvas_id": "Fmine"}, session_id="s1"))["found"])
+        self.assertFalse(json.loads(self.p.tool_canvas_read({"canvas_id": "Fother"}, session_id="s1"))["found"])
+
+    def test_other_persons_canvas_returns_only_delivery_section(self):
+        self.p.store.x("INSERT INTO canvases VALUES('U2','F2','personal',0)")
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=False))
+        out = json.loads(self.p.tool_delivery_prefs({"user_id": "U2"}, session_id="s1"))
+        self.assertIn("DM で", out["section"])
+        self.assertNotIn("秘密", out["section"])
+        self.assertNotIn("本文", out["section"])
+
+    def test_no_context_no_tools(self):
+        with self.assertRaises(PermissionError):
+            self.p.tool_canvas_read({"canvas_id": "F"}, session_id="unknown")
+
+    def test_scheduled_run_cannot_write_personal(self):
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id=None, thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=True), trigger="patrol")
+        with self.assertRaises(PermissionError):
+            self.p._writable(self.p._runs["s1"], "personal")
+
+    def test_split_view_cannot_post_to_viewed_channel(self):
+        text = "[Slack app context: user is viewing channel C9]\n\nx"
+        self.run_ctx(C.resolve(chat_id="D1", chat_type="dm", user_id="U1", thread_id=None, message_text=text,
+                               channel_info=None, scheduled=False, viewing_is_member=True))
+        with self.assertRaises(PermissionError):
+            self.p._resolve_target(self.p._runs["s1"], "C9", None)
+        with self.assertRaises(PermissionError):
+            self.p._writable(self.p._runs["s1"], "space")
+
+    def test_posts_are_recorded_and_records_only_return_own(self):
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=False))
+        self.p.tool_post({"text": "hi"}, session_id="s1")
+        self.p.store.start_run("r2", "message", {"requester": "U2", "space": "C1"}, [])
+        P.slack.replies = lambda *a, **k: []
+        mine = json.loads(self.p.tool_my_records({}, session_id="s1"))
+        self.assertEqual([r["id"] for r in mine["runs"]], ["r1"])
+        self.assertEqual(mine["runs"][0]["posts"][0]["channel"], "C1")
+
+    def test_stop_blocks_posting(self):
+        (self.home / "parataro.stopped").touch()
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=False))
+        self.assertFalse(json.loads(self.p.tool_post({"text": "x"}, session_id="s1"))["ok"])
+
+    def test_denied_tools_are_blocked(self):
+        self.assertEqual(self.p.pre_tool_call(tool_name="terminal")["action"], "block")
+        self.assertIsNone(self.p.pre_tool_call(tool_name="parataro_post"))
+
+
+class Locks(unittest.TestCase):
+    def test_second_run_on_same_thread_waits(self):
+        import threading
+        import time
+        p = P.Plugin(hermes_ctx=None)
+        order = []
+        p._acquire("C1:t", "a")
+
+        def second():
+            p._acquire("C1:t", "b")
+            order.append("b")
+        t = threading.Thread(target=second)
+        t.start()
+        time.sleep(0.2)
+        order.append("a-done")
+        p._release("C1:t", "a")
+        t.join(timeout=10)
+        self.assertEqual(order, ["a-done", "b"])
+
+
+if __name__ == "__main__":
+    unittest.main()
