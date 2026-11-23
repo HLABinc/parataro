@@ -35,6 +35,6 @@ bin/parataro test      # 単体テスト
 
 ## 未実装・後回し
 
-- コード9(検索基盤): ask bot の lake-mcp のトークン待ち。`config.yaml` の `mcp_servers` に足す。
+- コード9(検索基盤): Mac では `bin/parataro tunnel` で NAS の lake-mcp につなぐ(NAS の sshd が TCP 転送を禁じているため、ssh の標準入出力で中継)。トークンは ask bot の lake-mcp と同じものを `run/home/.env` の `LAKE_MCP_TOKEN` に置いた。返る範囲: Slack(番号付きチャンネルだけ。ask bot の strict モード)、Google Drive、Google Docs。Forms と Gmail は入っていない。試験版で Slack の範囲を広げるには、試験版用の lake-mcp を `ASK_BOT_SLACK_SOURCE_MODE=cite-only` か別設定で立てる必要がある(ask bot 自身は変えない)。
 - コード10(Google カレンダー): Bot 用 Google アカウント待ち。
 - NAS へのデプロイ(compose)と負荷試験: Mac で動きを確かめてから。

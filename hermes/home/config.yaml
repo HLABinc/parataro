@@ -29,6 +29,18 @@ agent:
   disabled_toolsets: [memory, session_search, terminal, file, code_execution, browser, computer_use,
                       cronjob, delegation, image_gen, tts, kanban]
 
+# コード9: 館内の記録検索(ask bot の lake-mcp)。範囲は regex_search の types / channels / containers / from / to で渡す。
+# どの Space でどの範囲を使うかは CoC に書く(コードに書かない)。
+mcp_servers:
+  lake:
+    url: "${LAKE_MCP_URL}"
+    headers:
+      Authorization: "Bearer ${LAKE_MCP_TOKEN}"
+    timeout: 60
+    tools:
+      prompts: false
+      resources: false
+
 # Slack 面で使える道具。シェル・ファイル・コード実行・ブラウザは持たせない(e)。
 platform_toolsets:
   slack: [parataro, web, vision, clarify, skills, todo]

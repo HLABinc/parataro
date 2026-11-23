@@ -6,6 +6,7 @@
 #   resume    全体停止を解く
 #   status    稼働確認(Slack 接続、モデル到達、見回りの最終成功時刻)
 #   allowlist ワークスペースのメンバーから許可リストを作り直す
+#   tunnel    Mac から NAS の lake-mcp に届く口を開く(試験用。NAS で動かすときは不要)
 #   test      単体テスト
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -89,6 +90,7 @@ case "${1:-}" in
   stop) touch "$HOME_DIR/parataro.stopped"; echo "stopped (投稿・起床を止めました)" ;;
   resume) rm -f "$HOME_DIR/parataro.stopped"; echo "resumed" ;;
   status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" ;;
+  tunnel) exec python3 "$ROOT/bin/lake-tunnel.py" ;;
   test) cd "$ROOT" && exec python3 -m unittest discover -s tests -v ;;
   *) sed -n '2,10p' "$0"; exit 2 ;;
 esac
