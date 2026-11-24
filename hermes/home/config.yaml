@@ -4,7 +4,7 @@
 _config_version: 53
 
 model:
-  default: "claude-cli/claude-sonnet-5-5"
+  default: "opencode-go/deepseek-v4.1-flash"  # ask_bot と同じ系統。Claude のクォータと食い合わない
   provider: "custom"
   base_url: "${PARATARO_MODEL_BASE_URL}"
   api_key: "${PARATARO_MODEL_API_KEY}"
