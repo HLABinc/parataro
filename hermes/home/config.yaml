@@ -4,7 +4,7 @@
 _config_version: 53
 
 model:
-  default: "gpt-6.1-terra"  # DeepSeek v4.1 flash 相当。opencode-go の DeepSeek は待ち時間が長すぎた。Claude のクォータと食い合わない
+  default: "devin/swe-2"  # 無料で速い。opencode-go の DeepSeek は待ち時間が長すぎた。Claude のクォータと食い合わない
   provider: "custom"
   base_url: "${PARATARO_MODEL_BASE_URL}"
   api_key: "${PARATARO_MODEL_API_KEY}"
