@@ -28,6 +28,10 @@ REST を直接叩きたいときは `curl -H "Authorization: Bearer $(google-tok
 gws drive files list --params '{"q": "name contains '"'"'議事録'"'"'", "includeItemsFromAllDrives": true, "supportsAllDrives": true, "pageSize": 20}'
 ```
 
+## ファイルを作る場所
+
+`facts.settings.work_folder`(Canvas の「作業フォルダ」の値)にフォルダの URL か ID が入っていたら、新しく作る文書・表の置き場はそこを既定にする(`parents` にそのフォルダ ID を使う)。なければ依頼者に聞くか、共有が適切なら「カレッジ生全体共有フォルダ」を使う。例: テスト用には「bot-test」フォルダ(ID `1JU_-aqc7SaF9FJk_w5oFFdDWwd72rSBt`)がある。
+
 ## フォルダ内に Google ドキュメントを作る
 
 ```bash

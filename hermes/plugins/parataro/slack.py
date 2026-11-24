@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -115,5 +116,69 @@ def canvas_content(canvas_id: str) -> str:
     return call("canvases.getContent", canvas_id=canvas_id, content_type="markdown").get("content", "")
 
 
+def file_info(file_id: str) -> dict:
+    """files.info(files:read が要る)。共有先は channels/groups/ims と shares。"""
+    return call("files.info", form=True, file=file_id).get("file") or {}
+
+
 def file_meta(file_id: str) -> dict:
-    return call("files.info", form=True, file=file_id).get("file", {})
+    return file_info(file_id)
+
+
+# ダウンロードにトークンを送ってよいホスト(files.slack.com、Enterprise Grid の *.slack.com、
+# 旧式の *.slack-files.com)。これ以外への送信はトークン流出になる。
+_CDN_EXACT = {"slack.com", "slack-files.com"}
+_CDN_SUFFIX = (".slack.com", ".slack-files.com")
+
+
+def _slack_host(url: str) -> bool:
+    try:
+        p = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    host = (p.hostname or "").lower().rstrip(".")
+    return p.scheme == "https" and (
+        host in _CDN_EXACT or host.endswith(_CDN_SUFFIX))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)  # テストで差し替える
+
+
+def download(url: str, max_bytes: int) -> bytes:
+    """Slack CDN から Bot トークン付きで落とす。トークンは _CDN_* 以外のホストへ
+    絶対に送らず、ログにも返り値にも出さない。"""
+    token = os.environ.get("SLACK_BOT_TOKEN", "")
+    if not token:
+        raise SlackError("download", "no_token")
+    if not _slack_host(url):
+        raise SlackError("download", "blocked_host")
+    for _ in range(4):  # 3 リダイレクトまで(Enterprise Grid は CDN へ飛ぶ)
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+                                                   "User-Agent": "parataro/1.0"})
+        try:
+            with _opener.open(req, timeout=30) as resp:
+                if "text/html" in resp.headers.get("Content-Type", ""):
+                    raise SlackError("download", "html_response")  # ログイン画面等をファイルにしない
+                out = bytearray()
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out += chunk
+                    if len(out) > max_bytes:
+                        raise SlackError("download", "too_large")
+                return bytes(out)
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                target = urllib.parse.urljoin(url, e.headers.get("Location", ""))
+                if not _slack_host(target):
+                    raise SlackError("download", "blocked_redirect") from None
+                url = target
+                continue
+            raise SlackError("download", f"http_{e.code}") from None
+    raise SlackError("download", "redirects")

@@ -25,6 +25,7 @@ class RunContext:
     kind: str
     requester: str | None  # Slack が通知した発言者。自発実行なら None
     space: str | None  # 投稿・CoC の対象になる会話 ID。DM なら None
+    chat_id: str | None = None  # 実際の会話 ID(DM でも入る。添付の掃除の場の区別に使う)
     thread_ts: str | None = None
     viewing: str | None = None  # split view で開いているチャンネル(ラベルのみ)
     personal_canvas_owner: str | None = None  # 個人 Canvas を読ませる本人
@@ -35,7 +36,7 @@ class RunContext:
     def to_dict(self) -> dict:
         return {
             "kind": self.kind, "requester": self.requester, "space": self.space,
-            "thread_ts": self.thread_ts, "viewing": self.viewing,
+            "chat_id": self.chat_id, "thread_ts": self.thread_ts, "viewing": self.viewing,
             "personal_canvas_owner": self.personal_canvas_owner,
             "space_canvas_of": self.space_canvas_of,
             "can_post_to_space": self.can_post_to_space,
@@ -81,22 +82,22 @@ def resolve(
         kind = classify(chat_id, "group", channel_info)
         if kind == DM:
             raise ValueError("scheduled run cannot target a DM as a space")
-        return RunContext(kind=SCHEDULED, requester=None, space=chat_id, thread_ts=thread_id,
-                          space_canvas_of=chat_id, can_post_to_space=True)
+        return RunContext(kind=SCHEDULED, requester=None, space=chat_id, chat_id=chat_id,
+                          thread_ts=thread_id, space_canvas_of=chat_id, can_post_to_space=True)
     if not user_id:
         raise ValueError("message without a requester")
     kind = classify(chat_id, chat_type, channel_info)
     if kind == DM:
         viewing = viewing_channel(message_text)
         if viewing:
-            return RunContext(kind=SPLIT_VIEW, requester=user_id, space=None, thread_ts=thread_id,
-                              viewing=viewing, personal_canvas_owner=user_id,
+            return RunContext(kind=SPLIT_VIEW, requester=user_id, space=None, chat_id=chat_id,
+                              thread_ts=thread_id, viewing=viewing, personal_canvas_owner=user_id,
                               space_canvas_of=viewing if viewing_is_member else None)
-        return RunContext(kind=DM, requester=user_id, space=None, thread_ts=thread_id,
-                          personal_canvas_owner=user_id)
-    return RunContext(kind=kind, requester=user_id, space=chat_id, thread_ts=thread_id,
-                      personal_canvas_owner=user_id, space_canvas_of=chat_id,
-                      can_post_to_space=True)
+        return RunContext(kind=DM, requester=user_id, space=None, chat_id=chat_id,
+                          thread_ts=thread_id, personal_canvas_owner=user_id)
+    return RunContext(kind=kind, requester=user_id, space=chat_id, chat_id=chat_id,
+                      thread_ts=thread_id, personal_canvas_owner=user_id,
+                      space_canvas_of=chat_id, can_post_to_space=True)
 
 
 def with_canvases(ctx: RunContext, personal: str | None, space: str | None) -> RunContext:

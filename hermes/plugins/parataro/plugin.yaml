@@ -11,6 +11,7 @@ provides_tools:
   - parataro_post_edit
   - parataro_post_delete
   - parataro_thread_read
+  - parataro_file_fetch
   - parataro_patrol_set
   - parataro_timer_set
   - parataro_timer_cancel
@@ -23,6 +24,7 @@ provides_hooks:
   - pre_tool_call
   - post_tool_call
   - post_api_request
+  - post_approval_response
   - on_session_end
 requires_env:
   - SLACK_BOT_TOKEN

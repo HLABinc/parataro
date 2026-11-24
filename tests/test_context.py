@@ -172,6 +172,75 @@ class Tools(unittest.TestCase):
         self.assertEqual([r["id"] for r in mine["runs"]], ["r1"])
         self.assertEqual(mine["runs"][0]["posts"][0]["channel"], "C1")
 
+    def test_turn_end_deletes_earlier_attachments_only(self):
+        P.F._home = lambda: self.home
+        d = self.home / "cache" / "documents"
+        d.mkdir(parents=True)
+        old, new = d / "doc_a_old.pdf", d / "doc_b_new.pdf"
+        old.write_text("x"); new.write_text("y")
+        ctx = C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                        channel_info=PUB, scheduled=False)
+        self.run_ctx(ctx)
+        self.p._runs["s1"].started_at = 100.0
+        self.p._attachments[("U1", "C1", None)] = [(50.0, str(old)), (200.0, str(new))]
+        self.p.on_session_end(session_id="s1")
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())  # 後から届いた別の発言の添付は次のターンまで残す
+        self.assertEqual(self.p._attachments[("U1", "C1", None)], [(200.0, str(new))])
+
+    def test_dispatch_records_attachments_per_conversation_lane(self):
+        P.F._home = lambda: self.home
+        ev = types.SimpleNamespace(
+            media_urls=[str(self.home / "cache" / "documents" / "doc_a_x.pdf")],
+            source=types.SimpleNamespace(user_id="U1", chat_id="C1", thread_id="T1", chat_type="group"),
+            raw_message={})
+        self.assertIsNone(self.p.pre_gateway_dispatch(event=ev))
+        self.assertIn(("U1", "C1", "T1"), self.p._attachments)
+
+    def test_turn_end_never_deletes_another_lanes_attachments(self):
+        """同じ人の別の場(別スレッド)で動いている実行の添付は消さない。"""
+        P.F._home = lambda: self.home
+        d = self.home / "cache" / "documents"
+        d.mkdir(parents=True)
+        mine = d / "doc_mine.pdf"; theirs = d / "doc_theirs.pdf"
+        mine.write_text("x"); theirs.write_text("y")
+        ctx1 = C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id="T1",
+                         message_text="", channel_info=PUB, scheduled=False)
+        self.run_ctx(ctx1, sid="s1")
+        self.p._runs["s1"].started_at = 300.0
+        # 別スレッドの実行(s2)がまだ動いていて、その実行に届いた添付がある
+        ctx2 = C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id="T2",
+                         message_text="", channel_info=PUB, scheduled=False)
+        self.run_ctx(ctx2, sid="s2")
+        self.p._runs["s2"].started_at = 200.0
+        self.p._attachments[("U1", "C1", "T1")] = [(50.0, str(mine))]
+        self.p._attachments[("U1", "C1", "T2")] = [(50.0, str(theirs))]
+        self.p.on_session_end(session_id="s1")
+        self.assertFalse(mine.exists())   # 自分の場の添付は消す
+        self.assertTrue(theirs.exists())  # 隣の場の添付は s2 が終わるまで残す
+        self.p.on_session_end(session_id="s2")
+        self.assertFalse(theirs.exists()) # s2 が終わったら消える(自分より前に届いた分)
+
+    def test_turn_end_keeps_attachment_for_live_run_on_same_lane(self):
+        """ロックの timeout 越えで同じ場に実行が重なったら、生きている実行に届いた添付は残す。"""
+        P.F._home = lambda: self.home
+        d = self.home / "cache" / "documents"
+        d.mkdir(parents=True)
+        f = d / "doc_live.pdf"; f.write_text("x")
+        ctx1 = C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id="T1",
+                         message_text="", channel_info=PUB, scheduled=False)
+        self.run_ctx(ctx1, sid="s1")
+        self.p._runs["s1"].started_at = 100.0
+        ctx2 = C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id="T1",
+                         message_text="", channel_info=PUB, scheduled=False)
+        self.run_ctx(ctx2, sid="s2")
+        self.p._runs["s2"].started_at = 200.0  # s2 も同じ場で生きている
+        self.p._attachments[("U1", "C1", "T1")] = [(150.0, str(f))]
+        self.p.on_session_end(session_id="s1")  # s1 が先に終わる
+        self.assertTrue(f.exists())             # 150 は s2(200-)の添付。消さない
+        self.p.on_session_end(session_id="s2")
+        self.assertFalse(f.exists())            # s2 が終われば消える
+
     def test_stop_blocks_posting(self):
         (self.home / "parataro.stopped").touch()
         self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",

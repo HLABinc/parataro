@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 import urllib.request
@@ -18,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import context as C
+from . import files as F
+from . import settings as ST
 from . import slack
 from .store import Store, iso
 
@@ -28,6 +32,12 @@ DENIED_TOOLS = {
     "memory", "session_search", "skill_manage", "cronjob_manage", "delegate_task", "computer_use",
     "browser_cdp", "browser_dialog", "browser_exec", "browser_vault", "image_generate", "text_to_speech",
 }
+# 「シェル: 使わない」で止める道具。コンテナを経由してファイルや実行系に触れるもの。
+SHELL_TOOLS = {
+    "terminal", "process_manage", "execute_code", "read_file", "write_file", "patch", "search_files",
+}
+# 「常に許可」が command_allowlist に書くキーの頭。parataro の承認は毎回1回限りにするため掃除する。
+_RULE_PREFIX = "plugin_rule:parataro:"
 PATROL_PROMPT = "[parataro:patrol]"
 TIMER_PROMPT = "[parataro:timer]"
 LOCK_LEASE_SECONDS = 20 * 60  # 落ちた実行がロックを握り続けないための上限(g の安全弁)
@@ -52,6 +62,8 @@ class Run:
     lock_key: str | None = None
     thread_seen_ts: str = "0"  # この実行が読んだ時点の最新の投稿
     canvas_ids: dict = field(default_factory=dict)  # role -> canvas_id
+    settings: dict = field(default_factory=dict)  # Canvas から読んだ有効な振る舞い設定
+    fetched: list = field(default_factory=list)  # このターンで Slack から取り直したファイル(終わったら消す)
 
 
 class Plugin:
@@ -65,6 +77,7 @@ class Plugin:
         self._thread_locks: dict[str, tuple[str, float]] = {}
         self._cv = threading.Condition()
         self._mu = threading.Lock()
+        self._attachments: dict[tuple, list[tuple[float, str]]] = {}  # (発言者, 会話, スレッド) -> [(受け取った時刻, キャッシュのパス)]
 
     # ------------------------------------------------------------------ 基盤
     @property
@@ -156,6 +169,14 @@ class Plugin:
         if src is not None and raw.get("channel_type") == "mpim":
             src.chat_type = "group"
             src.shared_session = False
+        # 添付はキャッシュに置かれ全サンドボックスから見えるので、そのターンが終わったら消す。
+        # 会話とスレッドごとに分けて持つ: 同じ人が別の場で同時に動いている実行の添付を消さないため。
+        paths = F.attachment_paths(event)
+        user = getattr(src, "user_id", None)
+        if paths and user:
+            key = (user, getattr(src, "chat_id", None), getattr(src, "thread_id", None))
+            with self._mu:
+                self._attachments.setdefault(key, []).extend((time.time(), p) for p in paths)
         return None
 
     def pre_llm_call(self, session_id=None, user_message=None, conversation_history=None, **_):
@@ -163,12 +184,21 @@ class Plugin:
             return self._pre_llm_call(session_id, user_message)
         except Exception as e:  # 確定に失敗したら Canvas を1枚も読ませずに止める(コード4)
             log.exception("parataro: context resolution failed")
-            self._runs.pop(session_id or "", None)
+            run = self._runs.pop(session_id or "", None)
+            if run is not None and run.lock_key:  # 掴んだままの場ロックを放す
+                self._release(run.lock_key, session_id or "")
             return {"action": "block", "message": f"(parataro: 準備に失敗したため応答を止めました: {type(e).__name__})"}
 
     def _pre_llm_call(self, session_id, user_message):
         ctx, trigger = self._resolve(user_message)
-        now = time.time()
+        run = Run(run_id=f"{session_id}:{int(time.time() * 1000)}", trigger="", ctx=ctx,
+                  started_at=time.time())
+        old = self._runs.get(session_id)
+        if old is not None:  # 1ターンに pre_llm_call が複数回来ても取り直したファイルは消し忘れない
+            run.fetched = old.fetched
+        # ここで登録する: この先の失敗や block でも on_session_end がロックと添付を始末できる
+        self._runs[session_id] = run
+        now = run.started_at
         if trigger != "message":
             if _stopped():
                 return {"action": "block", "message": "[SILENT] stopped"}
@@ -189,7 +219,8 @@ class Plugin:
         personal = self._canvas_of(ctx.personal_canvas_owner)
         space = self._canvas_of(ctx.space_canvas_of)
         ctx = C.with_canvases(ctx, personal, space)
-        run = Run(run_id=f"{session_id}:{int(now * 1000)}", trigger=trigger, ctx=ctx, started_at=now)
+        run.trigger = trigger
+        run.ctx = ctx
 
         # 同じスレッドへの実行は1つずつ(g)。前の実行が終わるまで待ち、終わってから読む。
         if ctx.space or ctx.requester:
@@ -206,40 +237,58 @@ class Plugin:
                          if float(m.get("ts", 0)) >= now - waited]
                 facts["posted_while_waiting"] = [_brief(m) for m in newer]
 
-        blocks = [_fence("facts", json.dumps(facts, ensure_ascii=False, indent=1))]
+        blocks = []
         records = []
+        personal_text = space_text = None
         if personal and ctx.personal_canvas_owner:
-            body, meta = self._read_canvas(personal)
+            personal_text, meta = self._read_canvas(personal)
             run.canvas_ids["personal"] = personal
             records.append({**meta, "role": "personal"})
-            blocks.append(_fence(f"personal canvas of <@{ctx.personal_canvas_owner}> {json.dumps(meta)}", body))
+            blocks.append(_fence(f"personal canvas of <@{ctx.personal_canvas_owner}> {json.dumps(meta)}", personal_text))
         elif ctx.personal_canvas_owner:
             blocks.append(_fence("personal canvas", "(まだない)"))
         if space and ctx.space_canvas_of:
-            body, meta = self._read_canvas(space)
+            space_text, meta = self._read_canvas(space)
             run.canvas_ids["space"] = space
             records.append({**meta, "role": "space"})
-            blocks.append(_fence(f"space canvas (CoC) of <#{ctx.space_canvas_of}> {json.dumps(meta)}", body))
+            blocks.append(_fence(f"space canvas (CoC) of <#{ctx.space_canvas_of}> {json.dumps(meta)}", space_text))
         elif ctx.space_canvas_of:
+            space_text = self._doc("default-coc.md")  # CoC がまだない場は既定 CoC の設定で動く
             blocks.append(_fence("space canvas (CoC)", "(まだない。下の既定 CoC で動く)"))
-            blocks.append(_fence("default CoC", self._doc("default-coc.md")))
+            blocks.append(_fence("default CoC", space_text))
         if ctx.space:
             facts["proactive_posts"] = self.store.proactive_stats(ctx.space, None)
             facts["space_tokens_this_month"] = self.store.month_tokens(ctx.space)
-            blocks[0] = _fence("facts", json.dumps(facts, ensure_ascii=False, indent=1))
+        # DM は個人 Canvas だけ、Space は個人+CoC(同じキーは CoC が勝つ)、自発実行は CoC だけ。
+        run.settings = ST.effective(personal_text, space_text)
+        facts["settings"] = run.settings
+        blocks.insert(0, _fence("facts", json.dumps(facts, ensure_ascii=False, indent=1)))
 
-        self._runs[session_id] = run
         self.store.start_run(run.run_id, trigger, ctx.to_dict(),
                              [{"id": r["id"], "role": r["role"], "updated": r["updated"]} for r in records])
         return {"context": "\n\n".join(blocks)}
 
-    def pre_tool_call(self, tool_name=None, args=None, **_):
+    def pre_tool_call(self, tool_name=None, args=None, session_id=None, **_):
         if tool_name in DENIED_TOOLS:
             return {"action": "block",
                     "message": f"{tool_name} はこの Bot では使えません。断るだけにせず、"
                                "相手がコピーして使える文面・手順・下書きを返してください"}
+        run = self._runs.get(session_id or "")
+        st = run.settings if run else {}
+        if tool_name in SHELL_TOOLS and st.get("shell") == "使わない":
+            return {"action": "block",
+                    "message": f"{tool_name} は Canvas の設定(シェル: 使わない)で止められています。"
+                               "断るだけにせず、相手がコピーして使える文面・手順・下書きを返してください"}
         if tool_name in _GOOGLE_GATE_TOOLS:
-            return _needs_google_gate(args)
+            return _needs_google_gate(args, st)
+        return None
+
+    def post_approval_response(self, choice=None, **_):
+        # 承認カードの「常に許可」は plugin_rule:<rule_key> を command_allowlist に書く。
+        # rule_key は呼び出しごとの nonce 入りで二度と合致しないが、書き残しも消す。
+        # 永続化はこの hook の後に走るので、少し遅らせてから消す。
+        if choice == "always":
+            threading.Timer(2, _drop_parataro_rules).start()
         return None
 
     def post_tool_call(self, tool_name=None, session_id=None, **_):
@@ -263,6 +312,23 @@ class Plugin:
             return
         if run.lock_key:
             self._release(run.lock_key, session_id)
+        # このターンより前に届いた添付と、取り直したファイルを消す。
+        # 別の場の実行の添付は触らず、まだ動いている同じ場の実行に届いていたものも残す
+        # (ロックの timeout 越えで同じ場に実行が重なったときの保険)。
+        done = list(run.fetched)
+        if run.ctx.requester:
+            key = (run.ctx.requester, run.ctx.chat_id, run.ctx.thread_ts)
+            with self._mu:
+                live = [r.started_at for r in list(self._runs.values())
+                        if (r.ctx.requester, r.ctx.chat_id, r.ctx.thread_ts) == key]
+                mine = self._attachments.get(key, [])
+                done += [p for t, p in mine if t <= run.started_at and not any(t <= s for s in live)]
+                rest = [(t, p) for t, p in mine if t > run.started_at or any(t <= s for s in live)]
+                if rest:
+                    self._attachments[key] = rest
+                else:
+                    self._attachments.pop(key, None)
+        F.cleanup(done)
         if run.trigger == "message":  # Hermes が返した応答の投稿 ID を記録に残す(コード6)
             threading.Thread(target=self._record_replies, args=(run,), daemon=True).start()
 
@@ -529,11 +595,30 @@ class Plugin:
     def tool_thread_read(self, args, session_id=None, **_):
         run = self._run_for(session_id)
         ch = run.ctx.space or run.ctx.space_canvas_of  # split view では開いているチャンネルも読める(本人がメンバーの場合だけ)
+        if not ch and run.ctx.kind == C.DM:
+            ch = self._dm_channel(run)  # 本人との DM(前に貼ったファイルを探すため)
         if not ch:
             return _err("この実行で読める Space がありません")
         ts = args.get("thread_ts")
         msgs = slack.replies(ch, ts) if ts else slack.history_since(ch, str(time.time() - 86400 * int(args.get("days") or 1)))
         return _ok({"channel": ch, "messages": [_brief(m) for m in msgs]})
+
+    def _dm_channel(self, run: Run) -> str | None:
+        if not run.ctx.requester:
+            return None
+        return slack.call("conversations.open", users=run.ctx.requester)["channel"]["id"]
+
+    def tool_file_fetch(self, args, session_id=None, **_):
+        """前に貼られたファイルを Slack から取り直す。今いる Space か本人との DM に貼られたものだけ。"""
+        run = self._run_for(session_id)
+        allowed = {c for c in (run.ctx.space, run.ctx.space_canvas_of) if c}
+        if run.ctx.kind == C.DM:
+            allowed.add(self._dm_channel(run))
+        r = F.fetch(str(args.get("file_id") or ""), allowed)
+        if not r.get("ok"):
+            return _err(f"取り直せませんでした: {r.get('error')}")
+        run.fetched.append(r["path"])
+        return _ok({k: r[k] for k in ("sandbox_path", "name", "mimetype", "size")})
 
     def tool_patrol_set(self, args, session_id=None, **_):
         from cron import jobs
@@ -640,8 +725,8 @@ def _brief(m: dict) -> dict:
         out["reply_count"] = m["reply_count"]
     if m.get("reactions"):
         out["reactions"] = [{"name": r["name"], "count": r.get("count"), "users": r.get("users")} for r in m["reactions"]]
-    if m.get("files"):
-        out["files"] = [f.get("name") for f in m["files"]]
+    if m.get("files"):  # id は parataro_file_fetch で取り直すのに使う
+        out["files"] = [{k: f.get(k) for k in ("id", "name", "mimetype", "size")} for f in m["files"]]
     return out
 
 
@@ -683,8 +768,9 @@ def _all_strings(v):
             yield from _all_strings(x)
 
 
-def _needs_google_gate(args) -> dict | None:
+def _needs_google_gate(args, settings: dict | None = None) -> dict | None:
     # shortcut: plain string scan; obfuscated/encoded code bypasses it, upgrade to an egress proxy that inspects Google API calls if that matters.
+    st = settings or {}
     texts = list(_all_strings(args))
     sharing = any(_GOOGLE_SHARE_RE.search(t) for t in texts)
     deleting = any(_GOOGLE_DELETE_RE.search(t) for t in texts)
@@ -702,20 +788,71 @@ def _needs_google_gate(args) -> dict | None:
             dm = _DOMAIN_RE.search(t)
             if dm and not _is_internal(dm.group(1)):
                 external.append(f"ドメイン {dm.group(1)}")
+    # rule_key の nonce:「常に許可」が command_allowlist に残っても二度と合致しないよう、承認は毎回1回限り
+    nonce = secrets.token_hex(4)
     if deleting:
+        if st.get("full_delete") == "禁止":
+            return {"action": "block",
+                    "message": "完全削除は Canvas の設定(完全削除: 禁止)で止められています。断るだけにせず、"
+                               "ゴミ箱に移す方法(trashed: true)や人に頼む文面を渡してください"}
         msg = "Google Drive のファイルの完全削除(元に戻せません)を含みます。実行してよいですか"
         if external:
             msg = f"{msg}(組織外({', '.join(dict.fromkeys(external))})への操作も含む)"
         # 承認カードの「常に許可」が全削除を許さないよう、キーをこの呼び出しの中身に絞る
         digest = hashlib.sha256("\n".join(texts).encode()).hexdigest()[:12]
-        return {"action": "approve", "message": msg, "rule_key": f"parataro:google-delete:{digest}"}
+        return {"action": "approve", "message": msg,
+                "rule_key": f"parataro:google-delete:{digest}:{nonce}"}
     if external:
-        targets = sorted(set(external))  # 「常に許可」は同じ相手への共有だけに効く
-        digest = hashlib.sha256(",".join(t.lower() for t in targets).encode()).hexdigest()[:12]
+        if st.get("external_share") == "禁止":
+            return {"action": "block",
+                    "message": "組織外への共有・招待は Canvas の設定(組織外への共有: 禁止)で止められています。"
+                               "断るだけにせず、相手が自分で共有・招待できるようリンクや手順を渡してください"}
+        if st.get("external_share") == "そのまま":
+            return None
+        targets = sorted(set(external))
+        allow = ST.allowlist(st)
+        gated = [t for t in targets if not ST.is_allowlisted(t, allow)]
+        if not gated:
+            return None  # 全部が「承認なしで共有してよい相手」
+        digest = hashlib.sha256(",".join(t.lower() for t in gated).encode()).hexdigest()[:12]
         return {"action": "approve",
-                "message": f"組織外({', '.join(dict.fromkeys(external))})への共有・招待を含みます。実行してよいですか",
-                "rule_key": f"parataro:google-external-share:{digest}"}
+                "message": f"組織外({', '.join(dict.fromkeys(gated))})への共有・招待を含みます。実行してよいですか",
+                "rule_key": f"parataro:google-external-share:{digest}:{nonce}"}
     return None
+
+
+def _drop_parataro_rules() -> None:
+    """「常に許可」で command_allowlist に残った parataro のキーを消す。失敗しても nonce で合致しない。
+
+    Hermes の save_permanent_allowlist は approval._lock を持って config を書く。
+    こちらも同じロックの中で読み直して書く。ロックなしの読み書きだと、同時に走った
+    別の承認の「常に許可」が入れた行を巻き戻してしまう。"""
+    try:
+        from tools import approval as _approval
+        lock = _approval._lock
+    except Exception:
+        _approval = None
+        lock = contextlib.nullcontext()
+    try:
+        from hermes_cli.config import load_config, save_config
+        with lock:
+            config = load_config()
+            entries = config.get("command_allowlist") or []
+            kept = [e for e in entries if not (isinstance(e, str) and e.startswith(_RULE_PREFIX))]
+            if len(kept) != len(entries):
+                config["command_allowlist"] = kept
+                save_config(config)
+    except Exception:
+        log.warning("parataro: could not clean command_allowlist", exc_info=True)
+    if _approval is not None:
+        try:  # プロセス内の許可リストと同期基準からも外す(書き戻しで蘇らせない)
+            with _approval._lock:
+                _approval._permanent_set().difference_update(
+                    k for k in list(_approval._permanent_set()) if k.startswith(_RULE_PREFIX))
+                for base in _approval._permanent_baseline_by_home.values():
+                    base.difference_update(k for k in list(base) if k.startswith(_RULE_PREFIX))
+        except Exception:
+            pass
 
 
 def _fence(title: str, body: str) -> str:
@@ -741,6 +878,16 @@ def _scheduled_model() -> dict:
     return {"model": model, "provider": os.environ.get("PARATARO_SCHEDULED_PROVIDER") or None} if model else {}
 
 
+def _sweep_loop():
+    """取りこぼした添付と大きな道具の結果(spillover)を1時間で消す。"""
+    while True:
+        try:
+            F.sweep(3600)
+        except Exception:
+            log.exception("parataro: cache sweep failed")
+        time.sleep(600)
+
+
 def _safe(fn):
     def wrapper(args, **kw):
         try:
@@ -762,8 +909,9 @@ def register(ctx):
     p = Plugin(ctx)
     ctx._parataro = p  # テストと運用スクリプト用
     for hook in ("pre_gateway_dispatch", "pre_llm_call", "pre_tool_call", "post_tool_call",
-                 "post_api_request", "on_session_end"):
+                 "post_api_request", "post_approval_response", "on_session_end"):
         ctx.register_hook(hook, getattr(p, hook))
+    threading.Thread(target=_sweep_loop, daemon=True, name="parataro-sweep").start()
 
     S = {"type": "string"}
     tools = [
@@ -787,6 +935,10 @@ def register(ctx):
         ("parataro_post_delete", p.tool_post_delete, "自分の投稿を取り消す。", {"channel": S, "ts": S}, ["channel", "ts"]),
         ("parataro_thread_read", p.tool_thread_read, "今いる Space の投稿(thread_ts を渡せばそのスレッド)を読む。",
          {"thread_ts": S, "days": {"type": "integer"}}),
+        ("parataro_file_fetch", p.tool_file_fetch,
+         "前に Slack に貼られたファイルを取り直す(file_id は parataro_thread_read の files[].id)。"
+         "返る sandbox_path をシェルで開く。今いる Space か本人との DM のファイルだけ。",
+         {"file_id": S}, ["file_id"]),
         ("parataro_patrol_set", p.tool_patrol_set, "今いる Space の見回り間隔を設定する。every_minutes を省くか 0 で解除。",
          {"every_minutes": {"type": "integer"}}),
         ("parataro_timer_set", p.tool_timer_set,
