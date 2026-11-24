@@ -26,7 +26,7 @@ auxiliary:
   background_review:
     enabled: false
 agent:
-  disabled_toolsets: [memory, session_search, terminal, file, code_execution, browser, computer_use,
+  disabled_toolsets: [memory, session_search, browser, computer_use,
                       cronjob, delegation, image_gen, tts, kanban]
 
 # コード9: 館内の記録検索(ask bot の lake-mcp)。範囲は regex_search の types / channels / containers / from / to で渡す。
@@ -41,10 +41,32 @@ mcp_servers:
       prompts: false
       resources: false
 
-# Slack 面で使える道具。シェル・ファイル・コード実行・ブラウザは持たせない(e)。
+# Slack 面で使える道具。シェル・ファイル・コード実行はサンドボックス(下の terminal:)の中だけ。ブラウザは持たせない。
+# cron には持たせない(実行するたび本人以外の会話でも動くため)。
 platform_toolsets:
-  slack: [parataro, web, vision, clarify, skills, todo]
+  slack: [parataro, web, vision, clarify, skills, todo, terminal, file, code_execution]
   cron: [parataro, web, vision, skills, todo]
+
+# シェルは会話ごとの使い捨て Docker コンテナ。イメージは bin/parataro sandbox が作る。
+# ホストのパスは一切マウントしないので、Hermes は隔離された箱として扱う。
+terminal:
+  backend: docker
+  docker_image: parataro-sandbox:1
+  docker_network: true                       # ネットは必要(parataro-net。出口制限は bin/parataro の iptables ルール)
+  docker_extra_args: ["--network", "parataro-net"]
+  docker_mount_cwd_to_workspace: false
+  container_persistent: false                # 会話ごとに新しいコンテナを作り、会話が終われば消す
+  container_cpu: 1
+  container_memory: 1024                     # MB。pandas が動く程度
+  timeout: 180                               # 1コマンドの上限(秒)
+  lifetime_seconds: 1800                     # 放置されたサンドボックスを回収するまでの秒数
+
+# 危ないコマンドは人に聞く。Slack では依頼した本人(と管理者)だけが承認できる。
+approvals:
+  mode: manual
+  timeout: 300
+  cron_mode: deny                            # cron は誰も承認できないので常に拒否
+  approvers: []                              # 空 = 既定の「誰でも」ではなく、依頼者本人と管理者だけ
 
 # A3: スレッドもユーザーごとのセッションにする。グループ DM はプラグインがチャンネル扱いに直す。
 group_sessions_per_user: true
@@ -75,6 +97,7 @@ platforms:
       unfurl_links: false
       allow_bots: "none"
       # 120人に Hermes の管理コマンドを見せない。管理者だけが全コマンドを使える。
+      # 承認プロンプトの応答も /approve /deny の実行扱いになるので、approvers: [] で本人と管理者に限る。
       allow_admin_from: "${PARATARO_ADMINS}"
       user_allowed_commands: [new, stop]
       group_allow_admin_from: "${PARATARO_ADMINS}"

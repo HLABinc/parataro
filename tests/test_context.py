@@ -179,8 +179,76 @@ class Tools(unittest.TestCase):
         self.assertFalse(json.loads(self.p.tool_post({"text": "x"}, session_id="s1"))["ok"])
 
     def test_denied_tools_are_blocked(self):
-        self.assertEqual(self.p.pre_tool_call(tool_name="terminal")["action"], "block")
+        self.assertEqual(self.p.pre_tool_call(tool_name="memory")["action"], "block")
+        self.assertIn("断るだけにせず", self.p.pre_tool_call(tool_name="memory")["message"])
+        self.assertIsNone(self.p.pre_tool_call(tool_name="terminal", args={"command": "ls"}))
         self.assertIsNone(self.p.pre_tool_call(tool_name="parataro_post"))
+
+
+class GoogleGate(unittest.TestCase):
+    """組織外への共有・招待と完全削除は人の承認を通す。"""
+
+    def setUp(self):
+        self.p = P.Plugin(hermes_ctx=None)
+
+    def g(self, tool, args):
+        return self.p.pre_tool_call(tool_name=tool, args=args)
+
+    def test_internal_share_is_not_gated(self):
+        a = {"command": "gws drive permissions create --params '{\"fileId\":\"F\"}'"
+                        " --json '{\"role\":\"writer\",\"type\":\"user\","
+                        "\"emailAddress\":\"tanaka@hlab.college\"}'"}
+        self.assertIsNone(self.g("terminal", a))
+
+    def test_external_share_is_gated(self):
+        a = {"command": "gws drive permissions create --params '{\"fileId\":\"F\"}'"
+                        " --json '{\"role\":\"writer\",\"type\":\"user\","
+                        "\"emailAddress\":\"x@gmail.com\"}'"}
+        d = self.g("terminal", a)
+        self.assertEqual(d["action"], "approve")
+        self.assertIn("x@gmail.com", d["message"])
+
+    def test_anyone_share_is_gated(self):
+        a = {"command": "gws drive permissions create --params '{\"fileId\":\"F\"}'"
+                        " --json '{\"role\":\"reader\",\"type\":\"anyone\"}'"}
+        self.assertEqual(self.g("terminal", a)["action"], "approve")
+
+    def test_external_calendar_attendee_is_gated(self):
+        a = {"command": "gws calendar events insert --params '{\"calendarId\":\"primary\"}'"
+                        " --json '{\"attendees\":[{\"email\":\"guest@example.com\"}]}'"}
+        d = self.g("terminal", a)
+        self.assertEqual(d["action"], "approve")
+        self.assertIn("guest@example.com", d["message"])
+
+    def test_drive_files_delete_is_gated(self):
+        a = {"command": "gws drive files delete --params '{\"fileId\":\"Fabc123\"}'"}
+        self.assertEqual(self.g("terminal", a)["action"], "approve")
+
+    def test_plain_file_list_is_not_gated(self):
+        a = {"command": "gws drive files list --params '{\"q\":\"name contains 'x'\"}'"}
+        self.assertIsNone(self.g("terminal", a))
+
+    def test_calendar_acl_external_is_gated(self):
+        a = {"command": "gws calendar acl insert --params '{\"calendarId\":\"primary\"}'"
+                        " --json '{\"scope\":{\"type\":\"user\",\"value\":\"x@gmail.com\"}}'"}
+        d = self.g("terminal", a)
+        self.assertEqual(d["action"], "approve")
+        self.assertIn("x@gmail.com", d["message"])
+
+    def test_public_calendar_acl_is_gated(self):
+        a = {"command": "gws calendar acl insert --params '{\"calendarId\":\"primary\"}'"
+                        " --json '{\"scope\":{\"type\":\"default\"}}'"}
+        d = self.g("terminal", a)
+        self.assertEqual(d["action"], "approve")
+        self.assertIn("パブリック", d["message"])
+
+    def test_execute_code_posting_external_permission_is_gated(self):
+        code = ("import requests\n"
+                "requests.post('https://www.googleapis.com/drive/v3/files/F/permissions', "
+                "json={'type':'user','emailAddress':'x@gmail.com'})")
+        d = self.g("execute_code", {"code": code})
+        self.assertEqual(d["action"], "approve")
+        self.assertIn("x@gmail.com", d["message"])
 
 
 class Locks(unittest.TestCase):

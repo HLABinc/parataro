@@ -22,6 +22,7 @@
 
 ```sh
 bin/parataro setup     # run/home を作る。プロジェクトの .env(slack_bot_token, slack_app_level_token)から秘密情報を移す
+bin/parataro sandbox   # シェル用サンドボックスを整える(下の節)
 bin/parataro start     # 前景で起動(Ctrl+C で止まる)
 bin/parataro status    # 稼働確認
 bin/parataro stop      # 全体停止(投稿・起床を止める)。resume で戻す
@@ -32,6 +33,21 @@ bin/parataro test      # 単体テスト
 - 応答する場は `run/home/.env` の `SLACK_ALLOWED_CHANNELS`(既定は #bot_test)。DM は許可リストの人なら誰でも。
 - モデルは `PARATARO_MODEL_BASE_URL`(既定は手元のプロキシ `127.0.0.1:10100`)。`config.yaml` の `model.default` で変える。
 - 管理コマンドを使える人は `PARATARO_ADMINS`(カンマ区切りの Slack ID)。それ以外の人は `/new` と `/stop` だけ。
+
+## シェルのサンドボックス
+
+Slack でエージェントが使うシェル・ファイル・コード実行は、全部 Docker コンテナ(`parataro-sandbox:1`)の中で動く。`config.yaml` の `terminal:` が決めていて、会話ごとに新しいコンテナが立ち、会話が終わるか 30 分放置で消える。ホストのパスは何もマウントしない(※Hermes がキャッシュや添付を読み取り専用でマウントする点は注意。config.yaml 参照)。
+
+```
+Slack からの依頼
+  → Hermes (Mac 上のゲートウェイ)
+    → parataro-sandbox コンテナ(シェル実行、pandas や gws が入っている)
+      → parataro-google-token コンテナ(1時間の Google トークンを返すだけ)
+```
+
+- Google サービスアカウント鍵(`run/home/secrets/google-sa.json`)は `parataro-google-token` コンテナだけに読み取り専用で入る。サンドボックスには渡さず、サンドボックスは `google-token` コマンド経由で 1時間のトークンだけを受け取る。
+- `bin/parataro sandbox` がイメージのビルド、ネットワーク(`parataro-net`)の作成、トークン係コンテナの置き直し、出口制限の適用をまとめてやる(何度走らせても同じ状態になる)。
+- 出口制限は Colima VM の iptables で、`parataro-net` から 10.0.0.0/8 と 192.168.0.0/16(Mac や NAS など内側のサービス、モデルプロキシを含む)を落とす。VM を再起動すると消えるので `bin/parataro start` が毎回掛け直す。Docker に届かないときは警告だけ出して起動する(シェル無しでも Slack は動く)。
 
 ## 未実装・後回し
 

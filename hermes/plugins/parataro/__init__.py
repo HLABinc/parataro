@@ -25,7 +25,6 @@ log = logging.getLogger("parataro")
 
 # 道具がなければ手が出ない(e)。Slack 面ではこれらを呼ばせない。config の platform_toolsets でも外しているが二重に止める。
 DENIED_TOOLS = {
-    "terminal", "process_manage", "execute_code", "read_file", "write_file", "patch", "search_files",
     "memory", "session_search", "skill_manage", "cronjob_manage", "delegate_task", "computer_use",
     "browser_cdp", "browser_dialog", "browser_exec", "browser_vault", "image_generate", "text_to_speech",
 }
@@ -232,9 +231,13 @@ class Plugin:
                              [{"id": r["id"], "role": r["role"], "updated": r["updated"]} for r in records])
         return {"context": "\n\n".join(blocks)}
 
-    def pre_tool_call(self, tool_name=None, **_):
+    def pre_tool_call(self, tool_name=None, args=None, **_):
         if tool_name in DENIED_TOOLS:
-            return {"action": "block", "message": f"{tool_name} はこの Bot では使えません"}
+            return {"action": "block",
+                    "message": f"{tool_name} はこの Bot では使えません。断るだけにせず、"
+                               "相手がコピーして使える文面・手順・下書きを返してください"}
+        if tool_name in _GOOGLE_GATE_TOOLS:
+            return _needs_google_gate(args)
         return None
 
     def post_tool_call(self, tool_name=None, session_id=None, **_):
@@ -638,6 +641,79 @@ def _brief(m: dict) -> dict:
     if m.get("files"):
         out["files"] = [f.get("name") for f in m["files"]]
     return out
+
+
+# 実行系の道具は会話ごとの Docker サンド箱(gws/google-token 入り)で動く。
+# 組織外への共有・招待と完全削除は人の承認を通す。見るのは実行系だけ。
+_GOOGLE_GATE_TOOLS = {"terminal", "process_manage", "execute_code", "write_file", "patch"}
+_GOOGLE_SHARE_RE = re.compile(
+    r"permissions\s+(?:create|update)"           # gws drive permissions create|update
+    r"|events\s+(?:insert|patch|update)"          # gws calendar events …
+    r"|acl\s+(?:insert|patch|update)"             # gws calendar acl …(カレンダー共有)
+    r"|/permissions\b"                            # …/files/<id>/permissions への REST
+    r"|calendar/v3/[^'\"\s]*events", re.I)
+_GOOGLE_DELETE_RE = re.compile(
+    r"files\s+delete|emptyTrash|DELETE\s+(?:-\S+\s+)*\S*drive/v[23]/files/", re.I)
+_EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+_TYPE_RE = re.compile(r'["\']type["\']\s*:\s*["\']([\w-]+)')
+_DOMAIN_RE = re.compile(r'["\']domain["\']\s*:\s*["\']([\w.-]+)')
+
+
+def _internal_domains() -> set[str]:
+    raw = os.environ.get("PARATARO_INTERNAL_DOMAINS", "hlab.college")
+    return {d.strip().lower() for d in raw.split(",") if d.strip()}
+
+
+def _is_internal(domain: str) -> bool:
+    d = domain.lower().rstrip(".")
+    return any(d == dom or d.endswith("." + dom) for dom in _internal_domains())
+
+
+def _all_strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from _all_strings(k)
+            yield from _all_strings(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from _all_strings(x)
+
+
+def _needs_google_gate(args) -> dict | None:
+    # shortcut: plain string scan; obfuscated/encoded code bypasses it, upgrade to an egress proxy that inspects Google API calls if that matters.
+    texts = list(_all_strings(args))
+    sharing = any(_GOOGLE_SHARE_RE.search(t) for t in texts)
+    deleting = any(_GOOGLE_DELETE_RE.search(t) for t in texts)
+    if not (sharing or deleting):
+        return None
+    external: list[str] = []
+    for t in texts:
+        external.extend(m.group(0) for m in _EMAIL_RE.finditer(t) if not _is_internal(m.group(1)))
+    for t in texts:
+        ty = _TYPE_RE.search(t)
+        # drive の anyone と、カレンダー ACL の default(公開カレンダー)をパブリック扱いにする
+        if ty and ty.group(1).lower() in ("anyone", "default"):
+            external.append("パブリック")
+        elif ty and ty.group(1).lower() == "domain":
+            dm = _DOMAIN_RE.search(t)
+            if dm and not _is_internal(dm.group(1)):
+                external.append(f"ドメイン {dm.group(1)}")
+    if deleting:
+        msg = "Google Drive のファイルの完全削除(元に戻せません)を含みます。実行してよいですか"
+        if external:
+            msg = f"{msg}(組織外({', '.join(dict.fromkeys(external))})への操作も含む)"
+        # 承認カードの「常に許可」が全削除を許さないよう、キーをこの呼び出しの中身に絞る
+        digest = hashlib.sha256("\n".join(texts).encode()).hexdigest()[:12]
+        return {"action": "approve", "message": msg, "rule_key": f"parataro:google-delete:{digest}"}
+    if external:
+        targets = sorted(set(external))  # 「常に許可」は同じ相手への共有だけに効く
+        digest = hashlib.sha256(",".join(t.lower() for t in targets).encode()).hexdigest()[:12]
+        return {"action": "approve",
+                "message": f"組織外({', '.join(dict.fromkeys(external))})への共有・招待を含みます。実行してよいですか",
+                "rule_key": f"parataro:google-external-share:{digest}"}
+    return None
 
 
 def _fence(title: str, body: str) -> str:

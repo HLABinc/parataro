@@ -6,6 +6,7 @@
 #   resume    全体停止を解く
 #   status    稼働確認(Slack 接続、モデル到達、見回りの最終成功時刻)
 #   allowlist ワークスペースのメンバーから許可リストを作り直す
+#   sandbox   シェル用サンドボックスを整える(イメージ、ネットワーク、トークン係、出口制限)
 #   tunnel    Mac から NAS の lake-mcp に届く口を開く(試験用。NAS で動かすときは不要)
 #   test      単体テスト
 set -eu
@@ -83,14 +84,59 @@ EOF
   echo "allowlist: $(echo "$USERS" | tr ',' '\n' | grep -c .) users"
 }
 
+guard() {  # サンドボックスから内側サービスへの出口を塞ぐ(VM側の iptables。VM再起動で消えるので start でも掛け直す)
+  docker info >/dev/null 2>&1 || { echo "warning: docker に届きません。出口制限なしで起動します(シェル無しでも Slack は動きます)" >&2; return 0; }
+  SUBNET=$(docker network inspect parataro-net -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null) || SUBNET=
+  [ -n "$SUBNET" ] || { echo "warning: parataro-net がありません。先に bin/parataro sandbox を" >&2; return 0; }
+  ipt() {  # Colima の VM か Linux ホスト(NAS)かで場所を分ける
+    if command -v colima >/dev/null 2>&1; then
+      colima ssh -- sudo iptables "$@"
+    else
+      sudo iptables "$@"
+    fi
+  }
+  ensure() { ipt -C DOCKER-USER "$@" 2>/dev/null || ipt -I DOCKER-USER "$@"; }
+  # shortcut: on a Linux host (NAS) traffic to the bridge gateway hits INPUT, not DOCKER-USER; add an INPUT rule when deploying there.
+  # -I は先頭挿しなので、あとに ensure したものほど先に評価される。
+  if (
+    # 内側の網へ出て行かせない(モデルプロキシ・NAS・リンクローカル・Tailscale・他の docker 網)
+    for DST in 10.0.0.0/8 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 172.16.0.0/12; do
+      ensure -s "$SUBNET" -d "$DST" -j DROP || exit 1
+    done
+    # 別の網からトークン係・サンドボックスへの新規接続も止める(網内の往路と確立済み応答は残る)
+    ensure -d "$SUBNET" -m conntrack --ctstate NEW -j DROP || exit 1
+    ensure -s "$SUBNET" -d "$SUBNET" -j ACCEPT || exit 1
+  ); then :; else
+    echo "warning: 出口制限を掛けられませんでした(sudo/iptables/Colima のどれかが使えません。内側への出口は開いたままです)" >&2
+  fi
+}
+
+sandbox() {
+  docker info >/dev/null 2>&1 || { echo "docker に届きません(Colima は起きていますか)" >&2; exit 1; }
+  docker build -t parataro-sandbox:1 "$ROOT/docker/sandbox"
+  docker network inspect parataro-net >/dev/null 2>&1 || docker network create parataro-net
+  KEY="$HOME_DIR/secrets/google-sa.json"
+  [ -f "$KEY" ] || { echo "$KEY がありません。Google サービスアカウント鍵を置いてからやり直してください" >&2; exit 1; }
+  docker rm -f parataro-google-token >/dev/null 2>&1 || true
+  docker run -d --name parataro-google-token --network parataro-net --restart unless-stopped \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    -v "$KEY:/secrets/google-sa.json:ro" \
+    -v "$ROOT/bin/google-token.py:/app/google-token.py:ro" \
+    -e PARATARO_GOOGLE_KEY=/secrets/google-sa.json \
+    python:3.12-slim python3 -I /app/google-token.py serve 8080
+  guard
+  echo "sandbox ok"
+}
+
 case "${1:-}" in
   setup) setup ;;
   allowlist) allowlist ;;
-  start) shift; exec "$HERMES" gateway run --accept-hooks "$@" ;;
+  sandbox) sandbox ;;
+  start) shift; guard; exec "$HERMES" gateway run --accept-hooks "$@" ;;
   stop) touch "$HOME_DIR/parataro.stopped"; echo "stopped (投稿・起床を止めました)" ;;
   resume) rm -f "$HOME_DIR/parataro.stopped"; echo "resumed" ;;
   status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" ;;
   tunnel) exec python3 "$ROOT/bin/lake-tunnel.py" ;;
   test) cd "$ROOT" && exec python3 -m unittest discover -s tests -v ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac
