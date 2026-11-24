@@ -183,6 +183,8 @@ class Plugin:
             if activity is None:  # 新着がなければモデルを起こさない(E2)
                 return {"action": "block", "message": "[SILENT] no new activity"}
             facts["new_activity"] = activity
+        if ctx.requester:  # 「私を招待して」に使う。Slack の users:read.email が要る
+            facts["requester_email"] = slack.user_email(ctx.requester)
 
         personal = self._canvas_of(ctx.personal_canvas_owner)
         space = self._canvas_of(ctx.space_canvas_of)
