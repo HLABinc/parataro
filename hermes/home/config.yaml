@@ -26,8 +26,7 @@ auxiliary:
   background_review:
     enabled: false
 agent:
-  disabled_toolsets: [memory, session_search, browser, computer_use,
-                      cronjob, delegation, image_gen, tts, kanban]
+  disabled_toolsets: [memory, session_search, browser, computer_use, cronjob, delegation, image_gen, tts, kanban]
 
 # コード9: 館内の記録検索(ask bot の lake-mcp)。範囲は regex_search の types / channels / containers / from / to で渡す。
 # どの Space でどの範囲を使うかは CoC に書く(コードに書かない)。
@@ -107,3 +106,7 @@ platforms:
         prompts:
           - {title: "私について何を覚えている?", message: "私について何を覚えている? 何に使った?"}
           - {title: "リマインドして", message: "明日の朝9時に〇〇をリマインドして"}
+command_allowlist: []
+onboarding:
+  seen:
+    busy_input_prompt: true
