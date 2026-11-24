@@ -58,6 +58,19 @@ def channel_info(channel: str) -> dict:
     return info
 
 
+def user_email(user: str) -> str | None:
+    """依頼者のメール(カレンダー招待用)。users:read.email がなければ None。"""
+    hit = _info_cache.get("u:" + user)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1].get("email")
+    try:
+        profile = call("users.info", form=True, user=user)["user"].get("profile") or {}
+    except SlackError:
+        profile = {}
+    _info_cache["u:" + user] = (time.time(), profile)
+    return profile.get("email")
+
+
 def is_member(channel: str, user: str) -> bool:
     cursor = None
     while True:

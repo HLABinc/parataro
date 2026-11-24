@@ -58,7 +58,7 @@ gws sheets spreadsheets values append --params '{"spreadsheetId": "<ID>", "range
 gws calendar events insert --params '{"calendarId": "primary", "sendUpdates": "all"}' --json '{"summary": "定例", "start": {"dateTime": "2026-05-17T19:00:00+09:00"}, "end": {"dateTime": "2026-05-17T20:00:00+09:00"}, "attendees": [{"email": "taro@hlab.college"}]}'
 ```
 
-`sendUpdates: "all"` で参加者に Google から招待メールが届く。実行前に依頼者に「Google から招待メールが行きます」と伝える。`calendarId` は `primary` か共有カレンダーの ID。
+依頼者本人のアドレスは `facts.requester_email` にある(null なら本人に聞く)。`sendUpdates: "all"` で参加者に Google から招待メールが届く。実行前に依頼者に「Google から招待メールが行きます」と伝える。`calendarId` は `primary` か共有カレンダーの ID。
 
 ## 共有・削除と承認
 
@@ -69,7 +69,8 @@ gws calendar events insert --params '{"calendarId": "primary", "sendUpdates": "a
 gws drive permissions create --params '{"fileId": "<fileID>", "supportsAllDrives": true}' --json '{"type": "user", "role": "writer", "emailAddress": "<相手の hlab.college アドレス>"}'
 ```
 
-- 通常の削除はゴミ箱への移動(復元できる):
+- 共有ドライブ(カレッジ生全体共有フォルダを含む)では、あなたは「投稿者」なので、作成・編集はできてもゴミ箱へは移せない(403 `insufficientFilePermissions`)。削除を頼まれたら、ファイルのリンクを示し、コンテンツ管理者以上の人に削除を頼む文面を返す。
+- マイドライブの自分のファイルなら、通常の削除はゴミ箱への移動(復元できる):
 
 ```bash
 gws drive files update --params '{"fileId": "<fileID>", "supportsAllDrives": true}' --json '{"trashed": true}'
