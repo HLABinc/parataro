@@ -4,7 +4,7 @@
 _config_version: 53
 
 model:
-  default: "opencode-go/deepseek-v4.1-flash"  # ask_bot と同じ系統。Claude のクォータと食い合わない
+  default: "gpt-6.1-terra"  # DeepSeek v4.1 flash 相当。opencode-go の DeepSeek は待ち時間が長すぎた。Claude のクォータと食い合わない
   provider: "custom"
   base_url: "${PARATARO_MODEL_BASE_URL}"
   api_key: "${PARATARO_MODEL_API_KEY}"
