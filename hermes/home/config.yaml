@@ -4,7 +4,7 @@
 _config_version: 53
 
 model:
-  default: "anthropic/claude-sonnet-5-5"
+  default: "claude-cli/claude-sonnet-5-5"
   provider: "custom"
   base_url: "${PARATARO_MODEL_BASE_URL}"
   api_key: "${PARATARO_MODEL_API_KEY}"
