@@ -11,6 +11,10 @@ model:
 
 timezone: "Asia/Tokyo"
 
+# Slack に出す定型文は日本語(bundled ja.yaml + run/home/locales/ja.yaml の parataro 上書き)
+display:
+  language: ja
+
 # A1: Hermes 標準の記憶・会話検索・自動学習を止める。記憶は Canvas だけ。
 memory:
   memory_enabled: false

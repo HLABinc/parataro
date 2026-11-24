@@ -5,7 +5,7 @@
   },
   "display_information": {
     "name": "parataro",
-    "description": "シモキタカレッジ 試験版プロアクティブエージェント",
+    "description": "シモキタカレッジ 試験版プロアクティブボット",
     "background_color": "#1a1a2e"
   },
   "features": {
@@ -21,7 +21,7 @@
     "slash_commands": [
       {
         "command": "/new",
-        "description": "Start a new session (fresh session ID + history)",
+        "description": "新しい会話を始める",
         "should_escape": false,
         "url": "https://hermes-agent.local/slack/commands",
         "usage_hint": "[name]"
@@ -41,7 +41,7 @@
       }
     ],
     "agent_view": {
-      "agent_description": "シモキタカレッジの試験版エージェント。段取り・日程・リマインド・記録探しを手伝います。"
+      "agent_description": "シモキタカレッジの試験版ボット。段取り・日程・リマインド・記録探しを手伝います。"
     }
   },
   "oauth_config": {

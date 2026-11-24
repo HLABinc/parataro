@@ -28,6 +28,7 @@ setup() {
   link "$ROOT/hermes/home/config.yaml" "$HOME_DIR/config.yaml"
   link "$ROOT/hermes/home/SOUL.md" "$HOME_DIR/SOUL.md"
   link "$ROOT/hermes/home/parataro" "$HOME_DIR/parataro"
+  link "$ROOT/hermes/home/locales" "$HOME_DIR/locales"
   link "$ROOT/hermes/plugins/parataro" "$HOME_DIR/plugins/parataro"
   link "$ROOT/hermes/hooks/parataro-reactions" "$HOME_DIR/hooks/parataro-reactions"
   for s in "$ROOT"/hermes/home/skills/*/; do link "$s" "$HOME_DIR/skills/$(basename "$s")"; done

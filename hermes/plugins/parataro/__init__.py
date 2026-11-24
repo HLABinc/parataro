@@ -189,7 +189,8 @@ class Plugin:
             run = self._runs.pop(session_id or "", None)
             if run is not None and run.lock_key:  # 掴んだままの場ロックを放す
                 self._release(run.lock_key, session_id or "")
-            return {"action": "block", "message": f"(parataro: 準備に失敗したため応答を止めました: {type(e).__name__})"}
+            # 原因は上の log.exception に残し、利用者には再送と尋ね先だけを返す
+            return {"action": "block", "message": "(parataro: 準備に失敗したため応答を止めました。もう一度送ってみてください。直らなければ管理者に伝えてください)"}
 
     def _pre_llm_call(self, session_id, user_message):
         ctx, trigger = self._resolve(user_message)
@@ -206,7 +207,7 @@ class Plugin:
                 return {"action": "block", "message": "[SILENT] stopped"}
             cap = int(os.environ.get("PARATARO_MONTHLY_TOKEN_CAP") or 0)
             if cap and self.store.month_tokens() >= cap:
-                self._notify_ops_once("cap", f"parataro: 今月の使用量が上限 {cap} tokens に達したため、自発的な起床を止めています。")
+                self._notify_ops_once("cap", f"parataro: 今月の使用量が上限 {cap} tokens に達したため、見回りとタイマーによる自発的な動きを止めています。")
                 return {"action": "block", "message": "[SILENT] monthly cap"}
 
         facts: dict = {"now": time.strftime("%Y-%m-%d %H:%M (%a) %Z"), "trigger": trigger, **ctx.to_dict()}
@@ -481,7 +482,8 @@ class Plugin:
             cid = slack.call("canvases.create", title="parataro メモ",
                              document_content={"type": "markdown", "markdown": md})["canvas_id"]
             link = slack.file_meta(cid).get("permalink")
-            slack.call("chat.postMessage", channel=dm, text=link)  # access.set の前に本人へ共有が要る
+            # access.set の前に本人へ共有が要る。裸の URL だけだと何の投稿か分からないので1行添える
+            slack.call("chat.postMessage", channel=dm, text=f"parataro メモを作りました: {link}")
             slack.call("canvases.access.set", canvas_id=cid, access_level="write", user_ids=[user])
             return cid
 
@@ -498,7 +500,7 @@ class Plugin:
         # グループ DM(や既にチャンネル Canvas がある場)は単独 Canvas を作り、参加者を1人ずつ共有先にする(C9)
         cid = slack.call("canvases.create", title=title, document_content=doc)["canvas_id"]
         link = slack.file_meta(cid).get("permalink")
-        slack.call("chat.postMessage", channel=space, text=link)
+        slack.call("chat.postMessage", channel=space, text=f"{title} を作りました: {link}")
         humans = [u for u in slack.members(space) if u != self.bot_user]
         for i in range(0, len(humans), 20):
             slack.call("canvases.access.set", canvas_id=cid, access_level="write", user_ids=humans[i:i + 20])
@@ -797,9 +799,11 @@ def _needs_google_gate(args, settings: dict | None = None) -> dict | None:
             return {"action": "block",
                     "message": "完全削除は Canvas の設定(完全削除: 禁止)で止められています。断るだけにせず、"
                                "ゴミ箱に移す方法(trashed: true)や人に頼む文面を渡してください"}
-        msg = "Google Drive のファイルの完全削除(元に戻せません)を含みます。実行してよいですか"
+        # 「実行してよいですか」で終える形は外への共有の文言と揃える。対象が組織外なら前段に足す
+        msg = "Google Drive のファイルを完全に削除しようとしています。元に戻せません。実行してよいですか"
         if external:
-            msg = f"{msg}(組織外({', '.join(dict.fromkeys(external))})への操作も含む)"
+            msg = (f"組織外({', '.join(dict.fromkeys(external))})にある Google Drive のファイルを"
+                   "完全に削除しようとしています。元に戻せません。実行してよいですか")
         # 承認カードの「常に許可」が全削除を許さないよう、キーをこの呼び出しの中身に絞る
         digest = hashlib.sha256("\n".join(texts).encode()).hexdigest()[:12]
         return {"action": "approve", "message": msg,

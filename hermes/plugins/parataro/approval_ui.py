@@ -136,8 +136,22 @@ async def _post_ephemeral_card(self, prompt, user: str):
     return _send_result()(success=True, message_id=msg_ts, raw_response=result)
 
 
+# parataro の承認は全部1回限り(rule_key の nonce + post_approval_response の掃除)。
+# 「セッション中」「常に」は一度押せば allowlist に書くが二度と合致しないので、見せると嘘になる。
+_ONCE_OR_DENY = {"once", "deny"}
+# プラグインの承認規則では Hermes がコマンド欄に合成名 "<terminal> (plugin approval rule)" を入れる。
+# 中身は理由欄にあるので、カードからは消す。
+_PLUGIN_RULE = re.compile(r"<[\w.-]+> \(plugin approval rule\)")
+
+
 def _send_exec_approval_prompt_wrapped(orig):
     async def _send(self, prompt):
+        kept = [row for row in prompt.actions if row[1] in _ONCE_OR_DENY]
+        if kept:  # Deny だけのカード(切り詰められたコマンド)はこのまま通る
+            prompt.actions = kept
+        if _PLUGIN_RULE.fullmatch(str(prompt.command or "")):
+            prompt.text = prompt.text.replace(f"```\n{prompt.command}\n```\n", "", 1)
+            prompt.command = getattr(prompt, "description", "") or ""  # 通知のプレビュー(fallback_text)用
         chat_id = str(prompt.chat_id or "")
         # 1 対 1 DM(D*、あるいは解決前の U*/W*)では Hermes 既定のまま。C*/G* だけ本人限定にする
         # (グループ DM の ID は G で始まりチャンネルと区別が付かないが、どちらでも本人限定でよい)。

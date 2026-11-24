@@ -219,6 +219,40 @@ class Send(_StubModules):
         self.assertEqual(ad._approval_resolved, {("T1", "1700.0001"): False})
         self.assertEqual(ad._approval_request_ids, {("T1", "1700.0001"): "req-1"})
 
+    def test_card_offers_only_once_and_deny(self):
+        # 「セッション中」「常に」は押しても1回限りにしかならない(nonce + 掃除)ので出さない
+        self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
+        ad = _FakeAdapter()
+        run(self.send_fn()(ad, _prompt(actions=[("一度だけ", "once", "primary"),
+                                               ("セッション中", "session", ""),
+                                               ("常に", "always", ""),
+                                               ("拒否", "deny", "danger")])))
+        (call,) = ad.client.ephemeral_calls
+        ids = [e["action_id"] for b in call["blocks"] if b["type"] == "actions"
+               for e in b["elements"]]
+        self.assertEqual(ids, ["hermes_approve_once", "hermes_deny"])
+
+    def test_deny_only_card_is_unchanged(self):
+        # 切り詰められたコマンド用に Hermes が拒否だけで送るカードはそのまま
+        self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
+        ad = _FakeAdapter()
+        run(self.send_fn()(ad, _prompt(actions=[("拒否", "deny", "danger")])))
+        (call,) = ad.client.ephemeral_calls
+        ids = [e["action_id"] for b in call["blocks"] if b["type"] == "actions"
+               for e in b["elements"]]
+        self.assertEqual(ids, ["hermes_deny"])
+
+    def test_filter_reaches_fallback_path(self):
+        # DM など orig に回る経路でも session/always は落ちる(prompt が書き換わってから渡る)
+        ad = _FakeAdapter()
+        prompt = _prompt(chat_id="D123",
+                         actions=[("一度だけ", "once", "primary"), ("セッション中", "session", ""),
+                                  ("常に", "always", ""), ("拒否", "deny", "danger")])
+        run(self.send_fn()(ad, prompt))
+        self.assertEqual([c for _, c, _ in prompt.actions], ["once", "deny"])
+        (post,) = ad.client.post_calls
+        self.assertEqual(post["channel"], "D123")
+
     def test_one_to_one_dm_is_untouched(self):
         self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
         ad = _FakeAdapter()
@@ -249,6 +283,19 @@ class Send(_StubModules):
         ad = _FakeAdapter()
         run(self.send_fn()(ad, _prompt(chat_id="G123")))
         self.assertEqual(len(ad.client.ephemeral_calls), 1)
+
+
+class PluginRuleCommand(_StubModules):
+    def test_synthetic_command_is_removed_from_card(self):
+        self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
+        cmd = "<terminal> (plugin approval rule)"
+        p = _prompt(command=cmd, description="組織外への共有です",
+                    text=f"*確認*\n```\n{cmd}\n```\n確認の理由: 組織外への共有です")
+        ad = _FakeAdapter()
+        run(au._send_exec_approval_prompt_wrapped(_FakeAdapter._send_exec_approval_prompt)(ad, p))
+        self.assertNotIn("plugin approval rule", p.text)
+        self.assertIn("確認の理由", p.text)
+        self.assertEqual(p.command, "組織外への共有です")
 
 
 class Click(_StubModules):
