@@ -139,6 +139,10 @@ class _FakeAdapter:
         return ("T1", action.get("action_id", ""), action.get("value", ""), m,
                 m.get("ts", ""), body["channel"]["id"], "taro", body["user"]["id"])
 
+    async def edit_message(self, chat_id, message_id, content, **kw):
+        await self.client.chat_update(channel=chat_id, ts=message_id, text=content)
+        return types.SimpleNamespace(success=True, message_id=message_id)
+
     async def _finalize_interactive_message(self, channel_id, msg_ts, original_text,
                                             decision_text, placeholder, label,
                                             team_id=None, sanitize=True):
@@ -273,6 +277,33 @@ class Click(_StubModules):
         self.assertEqual(kw["json"]["text"], "承認した @taro")
         self.assertEqual(ad._parataro_card_response_urls, {})  # 使い切り
 
+    def test_ephemeral_click_without_message_is_filled_from_container(self):
+        # Slack は ephemeral へのクリックに message を付けない。ts が空だと Hermes は黙って捨てる。
+        self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
+        ad = _FakeAdapter()
+        sent = run(au._send_exec_approval_prompt_wrapped(_FakeAdapter._send_exec_approval_prompt)(ad, _prompt()))
+        body = _approval_body(msg_ts=sent.message_id)
+        del body["message"]
+
+        async def ack():
+            pass
+
+        begin = au._begin_interaction_wrapped(_FakeAdapter._begin_interaction)
+        started = run(begin(ad, ack, body, {"action_id": "hermes_deny", "value": "k"}, "approval"))
+        self.assertEqual(started[4], sent.message_id)  # msg_ts が container から入る
+        self.assertEqual(started[3]["blocks"][0]["type"], "section")  # 送った本文が戻る
+
+    def test_edit_message_skips_ephemeral_card(self):
+        self.stub(_pending([{"request_id": "req-1", "requester_id": "U777"}]))
+        ad = _FakeAdapter()
+        sent = run(au._send_exec_approval_prompt_wrapped(_FakeAdapter._send_exec_approval_prompt)(ad, _prompt()))
+        edit = au._edit_message_wrapped(_FakeAdapter.edit_message)
+        r = run(edit(ad, "C123", sent.message_id, "timed out"))
+        self.assertFalse(r.success)  # Hermes はスレッドへの通常通知に切り替える
+        self.assertEqual(ad.client.update_calls, [])
+        self.assertTrue(run(edit(ad, "C123", "1699.9999", "other")).success)  # 普通のメッセージはそのまま
+        self.assertEqual(len(ad.client.update_calls), 1)
+
     def test_public_click_uses_chat_update(self):
         au._http = lambda: (_FakeAiohttp(), True)
         ad = _FakeAdapter()
@@ -290,7 +321,8 @@ class Click(_StubModules):
 
 
 class Install(_StubModules):
-    _WRAPPED = ("_send_exec_approval_prompt", "_begin_interaction", "_finalize_interactive_message")
+    _WRAPPED = ("_send_exec_approval_prompt", "_begin_interaction", "_finalize_interactive_message",
+                "edit_message")
 
     def setUp(self):
         super().setUp()

@@ -120,6 +120,12 @@ async def _post_ephemeral_card(self, prompt, user: str):
     msg_ts = result.get("message_ts") or result.get("ts") or ""
     if not msg_ts:
         raise RuntimeError("chat.postEphemeral returned no message_ts")
+    # ephemeral へのクリックには message が付かない(container だけ)。押されたときに本文を戻せるよう覚えておく。
+    # このキーにある ts は ephemeral なので、edit_message(chat.update)も飛ばす。
+    cards = self.__dict__.setdefault("_parataro_ephemeral_cards", {})
+    cards[str(msg_ts)] = kwargs["blocks"]
+    while len(cards) > self._APPROVAL_RESOLVED_MAX:
+        cards.pop(next(iter(cards)))
     key = self._workspace_message_marker(self._metadata_team_id(prompt.metadata), msg_ts)
     self._approval_resolved[key] = False
     self._trim_oldest_dict_entries(self._approval_resolved, self._APPROVAL_RESOLVED_MAX)
@@ -150,6 +156,14 @@ def _send_exec_approval_prompt_wrapped(orig):
 
 def _begin_interaction_wrapped(orig):
     async def _begin(self, ack, body, action, kind, **kw):
+        container = body.get("container") or {}
+        if kind == "approval" and container.get("is_ephemeral") and not (body.get("message") or {}).get("ts"):
+            # Slack は ephemeral へのクリックに message を付けない。無いと Hermes は ts を空で読み、
+            # 二重押し防止に引っかかって黙って捨てる。container の ts と送ったときの本文で補う。
+            ts = str(container.get("message_ts") or "")
+            cards = self.__dict__.get("_parataro_ephemeral_cards") or {}
+            body["message"] = {"ts": ts, "thread_ts": container.get("thread_ts"), "blocks": cards.get(ts, [])}
+            log.info("parataro: ephemeral approval click received (ts=%s, known_card=%s)", ts, ts in cards)
         started = await orig(self, ack, body, action, kind, **kw)
         # 本人限定カードへのクリックは ephemeral コンテナと response_url を持つ。
         # chat.update は ephemeral を書き換えられないので、finalize が使えるよう URL を覚えておく。
@@ -194,6 +208,16 @@ def _finalize_interactive_message_wrapped(orig):
     return _finalize
 
 
+def _edit_message_wrapped(orig):
+    async def _edit(self, chat_id, message_id, content, **kw):
+        # 期限切れの通知は chat.update でカードを書き換えに来るが、ephemeral は書き換えられない
+        # (message_not_found)。失敗を返すと Hermes はスレッドへの通常の通知に切り替える。
+        if str(message_id) in (self.__dict__.get("_parataro_ephemeral_cards") or {}):
+            return _send_result()(success=False, message_id=message_id, error="ephemeral approval card")
+        return await orig(self, chat_id, message_id, content, **kw)
+    return _edit
+
+
 def install(warn: bool = True) -> bool:
     """読み込み済みの全 SlackAdapter クラスをラップする。何度呼んでもよい(済んだクラスは飛ばす)。
 
@@ -215,6 +239,7 @@ def install(warn: bool = True) -> bool:
             ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
             ("_begin_interaction", _begin_interaction_wrapped),
             ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
+            ("edit_message", _edit_message_wrapped),
         ):
             orig = getattr(cls, name, None)
             if orig is None:
