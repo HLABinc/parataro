@@ -908,6 +908,8 @@ def _schema(name, desc, props, required=()):
 def register(ctx):
     p = Plugin(ctx)
     ctx._parataro = p  # テストと運用スクリプト用
+    from . import approval_ui  # 承認カードを依頼者だけに見せる(ephemeral)。入らなくても既定のまま
+    approval_ui.install()
     for hook in ("pre_gateway_dispatch", "pre_llm_call", "pre_tool_call", "post_tool_call",
                  "post_api_request", "post_approval_response", "on_session_end"):
         ctx.register_hook(hook, getattr(p, hook))

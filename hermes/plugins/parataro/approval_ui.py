@@ -1,0 +1,213 @@
+"""承認カードを依頼者本人だけに見せるための Slack アダプタのラップ。
+
+Hermes の exec 承認カードは chat.postMessage でスレッドに貼られるので、外部組織と共有した
+チャンネルでは依頼者以外にも中身とボタンが見える。ボタンは依頼者しか押せない(gateway/
+approval_actor.py)が、要求は「見せない」こと。そこでチャンネルとグループ DM では
+chat.postEphemeral に変える。1 対 1 DM では Hermes の既定のままにする。
+
+# shortcut: wraps private Slack adapter methods; if Hermes renames them, cards fall back to a normal thread post (still requester-only clickable).
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+
+log = logging.getLogger("parataro")
+
+_installed = False
+# テストは Hermes なしで動くので、依存は関数ごとに遅延で引く。
+
+
+def _adapter_module():
+    """Hermes の Slack アダプタのモジュール。なければ None(Hermes 外のテストでは常に None)。"""
+    return sys.modules.get("plugins.platforms.slack.adapter")
+
+
+def _send_result():
+    A = _adapter_module()
+    if A is not None and getattr(A, "SendResult", None) is not None:
+        return A.SendResult
+    import types
+    return types.SimpleNamespace  # 成功/失敗と同じ属性(success, message_id, error)で十分
+
+
+def _sanitize_blocks(blocks):
+    A = _adapter_module()
+    fn = getattr(A, "sanitize_blocks", None) if A is not None else None
+    return fn(blocks) if fn else blocks
+
+
+def _t(key: str, **kw) -> str:
+    A = _adapter_module()
+    fn = getattr(A, "t", None) if A is not None else None
+    return fn(key, **kw) if fn else key  # テストでは翻訳文面が要らない(通知用フォールバック)
+
+
+def _http():
+    """response_url への POST 用。Slack アダプタの aiohttp と同じ trust_env で送る。"""
+    A = _adapter_module()
+    try:
+        import aiohttp as mod
+    except ImportError:
+        return None, None
+    trust_env_fn = getattr(A, "gateway_trust_env", None) if A is not None else None
+    return mod, (trust_env_fn() if trust_env_fn else True)
+
+
+def _requester(session_key: str, request_id: str | None) -> str:
+    """この承認に答えられる依頼者の Slack user id。
+
+    ソースはボタンを押したときと同じ pending entry の authority
+    (tools.approval.list_gateway_approval_authority)。request_id がない/一致しないときは
+    キューが 1 件だけならその requester を採用する。分からなければ空文字を返し、
+    呼び出し側は Hermes 既定(全員に見えるカード)に倒す。
+    """
+    try:
+        from tools.approval import list_gateway_approval_authority
+        pending = list_gateway_approval_authority(session_key)
+    except Exception:
+        return ""
+    if request_id:
+        for p in pending:
+            if p.get("request_id") == request_id:
+                return str(p.get("requester_id") or "")
+    if len(pending) == 1:
+        return str(pending[0].get("requester_id") or "")
+    return ""
+
+
+async def _post_ephemeral_card(self, prompt, user: str):
+    """承認カードを依頼者(user)にだけ chat.postEphemeral で出す。
+
+    Hermes の _send_interactive_prompt + _send_exec_approval_prompt と同じ台帳処理をする:
+    postEphemeral の message_ts を resolved ガードと request-id 対応表のキーにするので、
+    ボタンを押したときの _handle_approval_action の二重押し防止と request_id 引きがそのまま働く。
+    """
+    if not self._app:
+        raise RuntimeError("Not connected")
+
+    def _build():
+        actions = [
+            self._button(label, self._EA_ACTION_IDS[choice], prompt.session_key, style=style)
+            for label, choice, style in prompt.actions]
+        blocks = [
+            {"type": "section", "text": {"type": "mrkdwn", "text": prompt.text}},
+            {"type": "actions", "elements": actions}]
+        return _t("platform.slack.approval.fallback_text", command=prompt.command[:100]), blocks
+
+    text, blocks = _build()
+    kwargs = {"channel": prompt.chat_id, "user": user, "text": text,
+              "blocks": _sanitize_blocks(blocks)}
+    thread_ts = self._resolve_thread_ts(None, prompt.metadata)
+    if thread_ts:
+        kwargs["thread_ts"] = thread_ts
+    result = await self._client_for(prompt.chat_id, prompt.metadata).chat_postEphemeral(**kwargs)
+    # Slack は ok=false でも応答を返すことがある。message_ts がなければ失敗扱いして postMessage に倒す。
+    msg_ts = result.get("message_ts") or result.get("ts") or ""
+    if not msg_ts:
+        raise RuntimeError("chat.postEphemeral returned no message_ts")
+    key = self._workspace_message_marker(self._metadata_team_id(prompt.metadata), msg_ts)
+    self._approval_resolved[key] = False
+    self._trim_oldest_dict_entries(self._approval_resolved, self._APPROVAL_RESOLVED_MAX)
+    if prompt.request_id:
+        self._approval_request_ids[key] = prompt.request_id
+        self._trim_oldest_dict_entries(self._approval_request_ids, self._APPROVAL_RESOLVED_MAX)
+    return _send_result()(success=True, message_id=msg_ts, raw_response=result)
+
+
+def _send_exec_approval_prompt_wrapped(orig):
+    async def _send(self, prompt):
+        chat_id = str(prompt.chat_id or "")
+        # 1 対 1 DM(D*、あるいは解決前の U*/W*)では Hermes 既定のまま。C*/G* だけ本人限定にする
+        # (グループ DM の ID は G で始まりチャンネルと区別が付かないが、どちらでも本人限定でよい)。
+        if chat_id.startswith(("C", "G")):
+            user = _requester(prompt.session_key, prompt.request_id)
+            if user:
+                try:
+                    return await _post_ephemeral_card(self, prompt, user)
+                except Exception as e:
+                    log.warning("parataro: ephemeral approval card failed, posting in thread instead: %s", e)
+        return await orig(self, prompt)
+    return _send
+
+
+def _begin_interaction_wrapped(orig):
+    async def _begin(self, ack, body, action, kind, **kw):
+        started = await orig(self, ack, body, action, kind, **kw)
+        # 本人限定カードへのクリックは ephemeral コンテナと response_url を持つ。
+        # chat.update は ephemeral を書き換えられないので、finalize が使えるよう URL を覚えておく。
+        if started is not None and kind == "approval":
+            url = body.get("response_url") or ""
+            eph = bool((body.get("container") or {}).get("is_ephemeral"))
+            if url and eph:
+                urls = self.__dict__.setdefault("_parataro_card_response_urls", {})
+                urls[str(started[4])] = url  # started[4] は msg_ts
+                while len(urls) > self._APPROVAL_RESOLVED_MAX:
+                    urls.pop(next(iter(urls)))
+        return started
+    return _begin
+
+
+def _finalize_interactive_message_wrapped(orig):
+    async def _finalize(self, channel_id, msg_ts, original_text, decision_text, placeholder, label,
+                        team_id=None, sanitize=True):
+        urls = self.__dict__.get("_parataro_card_response_urls")
+        url = urls.pop(str(msg_ts), None) if urls else None
+        if not url and urls:
+            url = urls.pop(str(self._workspace_message_marker(team_id, msg_ts)), None)
+        if not url:
+            return await orig(self, channel_id, msg_ts, original_text, decision_text,
+                              placeholder, label, team_id=team_id, sanitize=sanitize)
+        updated_blocks = [
+            {"type": "section", "text": {"type": "mrkdwn", "text": original_text or placeholder}},
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": decision_text}]}]
+        mod, trust_env = _http()
+        if mod is None:
+            return await orig(self, channel_id, msg_ts, original_text, decision_text,
+                              placeholder, label, team_id=team_id, sanitize=sanitize)
+        payload = {"replace_original": True, "text": decision_text,
+                   "blocks": _sanitize_blocks(updated_blocks) if sanitize else updated_blocks}
+        try:
+            async with mod.ClientSession(trust_env=trust_env) as session:
+                async with session.post(url, json=payload, timeout=mod.ClientTimeout(total=10)) as resp:
+                    if resp.status != 200:
+                        log.warning("parataro: ephemeral card update via response_url returned %s", resp.status)
+        except Exception as e:
+            log.warning("parataro: ephemeral card update via response_url failed: %s", e)
+    return _finalize
+
+
+def install() -> bool:
+    """register() から1回だけ呼ぶ。Slack アダプタのクラスをラップし、載ったラップ数を報告する。
+
+    クラスをラップするので、register 時点でアダプタが未起動でも後から作られる全インスタンスに効く。
+    ひとつでも名指しのメソッドが無ければ警告を残してそのラップだけ諦める(既定動作が残る)。
+    """
+    global _installed
+    if _installed:
+        return True
+    try:
+        from plugins.platforms.slack import adapter as A
+    except Exception as e:
+        log.warning("parataro: slack adapter unavailable, approval cards keep Hermes default: %s", e)
+        return False
+    cls = getattr(A, "SlackAdapter", None)
+    if cls is None:
+        log.warning("parataro: SlackAdapter not found; approval cards keep Hermes default")
+        return False
+    wraps = 0
+    for name, factory in (
+        ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
+        ("_begin_interaction", _begin_interaction_wrapped),
+        ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
+    ):
+        orig = getattr(cls, name, None)
+        if orig is None:
+            log.warning("parataro: SlackAdapter.%s not found; approval cards keep Hermes default", name)
+            continue
+        setattr(cls, name, factory(orig))
+        wraps += 1
+    _installed = True
+    log.info("parataro: ephemeral approval cards installed (%d wraps)", wraps)
+    return True
