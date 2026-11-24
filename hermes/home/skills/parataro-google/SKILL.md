@@ -22,7 +22,7 @@ REST を直接叩きたいときは `curl -H "Authorization: Bearer $(google-tok
 
 ## 共有ドライブ
 
-「カレッジ生全体共有フォルダ」(ID `1He-b1bmP0oqHX_OQx15yl0Y6g7p5o1mi`)は共有ドライブの上にある。Drive の操作には `supportsAllDrives: true`、一覧には `includeItemsFromAllDrives: true` を `--params` に付ける。
+「カレッジ生全体共有フォルダ」(ID `1He-b1bmP0oqHX_OQx15yl0Y6g7p5o1mi`)は共有ドライブの上にある。あなたは共有ドライブのメンバーではなく、グループ経由でこのフォルダだけを共有されているので、**名前で検索しても出てこない**。必ず ID で開き、中は `'<ID>' in parents` で辿る。「見つからない」と答える前に、ID での取得を試す。Drive の操作には `supportsAllDrives: true`、一覧には `includeItemsFromAllDrives: true` を `--params` に付ける。
 
 ```bash
 gws drive files list --params '{"q": "name contains '"'"'議事録'"'"'", "includeItemsFromAllDrives": true, "supportsAllDrives": true, "pageSize": 20}'
