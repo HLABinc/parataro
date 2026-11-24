@@ -11,6 +11,7 @@ chat.postEphemeral に変える。1 対 1 DM では Hermes の既定のままに
 from __future__ import annotations
 
 import logging
+import re
 import sys
 
 log = logging.getLogger("parataro")
@@ -19,9 +20,21 @@ _installed = False
 # テストは Hermes なしで動くので、依存は関数ごとに遅延で引く。
 
 
+# Hermes はプラグインを hermes_plugins.platforms__slack.adapter として読む(相対 import)。
+# plugins.platforms.slack.adapter は別のコピーで、gateway はそちらのクラスを使わない。
+_ADAPTER_NAME = re.compile(r"platforms(?:\.|__)slack(?:__home_[0-9a-f]+)?\.adapter$")
+
+
+def _adapter_modules() -> list:
+    """読み込み済みの Slack アダプタ モジュール全部(名前違いのコピーも含む)。"""
+    return [m for n, m in list(sys.modules.items())
+            if m is not None and _ADAPTER_NAME.search(n) and getattr(m, "SlackAdapter", None) is not None]
+
+
 def _adapter_module():
     """Hermes の Slack アダプタのモジュール。なければ None(Hermes 外のテストでは常に None)。"""
-    return sys.modules.get("plugins.platforms.slack.adapter")
+    mods = _adapter_modules()
+    return mods[0] if mods else None
 
 
 def _send_result():
@@ -128,6 +141,9 @@ def _send_exec_approval_prompt_wrapped(orig):
                     return await _post_ephemeral_card(self, prompt, user)
                 except Exception as e:
                     log.warning("parataro: ephemeral approval card failed, posting in thread instead: %s", e)
+            else:
+                log.warning("parataro: approval requester unknown (request_id=%s); posting card in thread",
+                            prompt.request_id)
         return await orig(self, prompt)
     return _send
 
@@ -178,36 +194,35 @@ def _finalize_interactive_message_wrapped(orig):
     return _finalize
 
 
-def install() -> bool:
-    """register() から1回だけ呼ぶ。Slack アダプタのクラスをラップし、載ったラップ数を報告する。
+def install(warn: bool = True) -> bool:
+    """読み込み済みの全 SlackAdapter クラスをラップする。何度呼んでもよい(済んだクラスは飛ばす)。
 
-    クラスをラップするので、register 時点でアダプタが未起動でも後から作られる全インスタンスに効く。
-    ひとつでも名指しのメソッドが無ければ警告を残してそのラップだけ諦める(既定動作が残る)。
+    register() と、Slack プラグインが後から読まれた場合に備えて pre_gateway_dispatch からも呼ぶ。
+    名指しのメソッドが無ければ警告を残してそのラップだけ諦める(既定動作が残る)。
     """
     global _installed
-    if _installed:
-        return True
-    try:
-        from plugins.platforms.slack import adapter as A
-    except Exception as e:
-        log.warning("parataro: slack adapter unavailable, approval cards keep Hermes default: %s", e)
+    mods = _adapter_modules()
+    if not mods:
+        if warn:
+            log.warning("parataro: slack adapter not loaded yet; approval cards keep Hermes default until it is")
         return False
-    cls = getattr(A, "SlackAdapter", None)
-    if cls is None:
-        log.warning("parataro: SlackAdapter not found; approval cards keep Hermes default")
-        return False
-    wraps = 0
-    for name, factory in (
-        ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
-        ("_begin_interaction", _begin_interaction_wrapped),
-        ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
-    ):
-        orig = getattr(cls, name, None)
-        if orig is None:
-            log.warning("parataro: SlackAdapter.%s not found; approval cards keep Hermes default", name)
+    for A in mods:
+        cls = A.SlackAdapter
+        if cls.__dict__.get("_parataro_wrapped"):
             continue
-        setattr(cls, name, factory(orig))
-        wraps += 1
-    _installed = True
-    log.info("parataro: ephemeral approval cards installed (%d wraps)", wraps)
+        wraps = 0
+        for name, factory in (
+            ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
+            ("_begin_interaction", _begin_interaction_wrapped),
+            ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
+        ):
+            orig = getattr(cls, name, None)
+            if orig is None:
+                log.warning("parataro: SlackAdapter.%s not found; approval cards keep Hermes default", name)
+                continue
+            setattr(cls, name, factory(orig))
+            wraps += 1
+        cls._parataro_wrapped = True
+        _installed = True
+        log.info("parataro: ephemeral approval cards installed on %s (%d wraps)", A.__name__, wraps)
     return True

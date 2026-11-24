@@ -162,6 +162,8 @@ class Plugin:
     def pre_gateway_dispatch(self, event=None, **_):
         if _stopped():
             return {"action": "skip", "reason": "parataro stopped"}
+        from . import approval_ui  # Slack プラグインが parataro より後に読まれた場合もここでラップする
+        approval_ui.install(warn=False)
         src = getattr(event, "source", None)
         raw = getattr(event, "raw_message", None) or {}
         # グループ DM は Hermes の既定だと参加者全員で1セッションを共有する(A3)。

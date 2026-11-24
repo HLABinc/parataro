@@ -302,6 +302,7 @@ class Install(_StubModules):
         au._installed = self._installed_orig
         for n, m in self._orig_methods.items():  # install() はクラスを書き換えるので戻す
             setattr(_FakeAdapter, n, m)
+        _FakeAdapter.__dict__.get("_parataro_wrapped") and delattr(_FakeAdapter, "_parataro_wrapped")
         super().tearDown()
 
     def test_install_wraps_and_send_still_works(self):
@@ -319,6 +320,16 @@ class Install(_StubModules):
         result = run(ad._send_exec_approval_prompt(_prompt()))
         self.assertTrue(result.success)
         self.assertEqual(len(ad.client.ephemeral_calls), 1)
+
+    def test_install_wraps_hermes_plugins_copy_once(self):
+        mod = types.ModuleType("hermes_plugins.platforms__slack.adapter")
+        mod.SlackAdapter = _FakeAdapter
+        self.stub({"hermes_plugins.platforms__slack.adapter": mod})
+        self.assertTrue(au.install())
+        wrapped = _FakeAdapter._send_exec_approval_prompt
+        self.assertTrue(au.install())  # 2回目は何もしない(二重ラップしない)
+        self.assertIs(_FakeAdapter._send_exec_approval_prompt, wrapped)
+        self.assertIsNot(wrapped, self._orig_methods["_send_exec_approval_prompt"])
 
     def test_install_without_slack_is_safe(self):
         # Hermes のパッケージが無い(テスト環境)ので import 失敗 → 警告して False。既定動作が残る。
