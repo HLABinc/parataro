@@ -13,10 +13,11 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import threading
 
 log = logging.getLogger("parataro")
 
-_installed = False
+_install_lock = threading.Lock()  # register() と最初の dispatch が同時に来ても二重ラップしない
 # テストは Hermes なしで動くので、依存は関数ごとに遅延で引く。
 
 
@@ -123,7 +124,7 @@ async def _post_ephemeral_card(self, prompt, user: str):
     # ephemeral へのクリックには message が付かない(container だけ)。押されたときに本文を戻せるよう覚えておく。
     # このキーにある ts は ephemeral なので、edit_message(chat.update)も飛ばす。
     cards = self.__dict__.setdefault("_parataro_ephemeral_cards", {})
-    cards[str(msg_ts)] = kwargs["blocks"]
+    cards[f"{prompt.chat_id}:{msg_ts}"] = kwargs["blocks"]  # ts だけだと別 workspace と衝突しうる
     while len(cards) > self._APPROVAL_RESOLVED_MAX:
         cards.pop(next(iter(cards)))
     key = self._workspace_message_marker(self._metadata_team_id(prompt.metadata), msg_ts)
@@ -162,8 +163,9 @@ def _begin_interaction_wrapped(orig):
             # 二重押し防止に引っかかって黙って捨てる。container の ts と送ったときの本文で補う。
             ts = str(container.get("message_ts") or "")
             cards = self.__dict__.get("_parataro_ephemeral_cards") or {}
-            body["message"] = {"ts": ts, "thread_ts": container.get("thread_ts"), "blocks": cards.get(ts, [])}
-            log.info("parataro: ephemeral approval click received (ts=%s, known_card=%s)", ts, ts in cards)
+            ck = f"{(body.get('channel') or {}).get('id', '')}:{ts}"
+            body["message"] = {"ts": ts, "thread_ts": container.get("thread_ts"), "blocks": cards.get(ck, [])}
+            log.info("parataro: ephemeral approval click received (ts=%s, known_card=%s)", ts, ck in cards)
         started = await orig(self, ack, body, action, kind, **kw)
         # 本人限定カードへのクリックは ephemeral コンテナと response_url を持つ。
         # chat.update は ephemeral を書き換えられないので、finalize が使えるよう URL を覚えておく。
@@ -172,7 +174,7 @@ def _begin_interaction_wrapped(orig):
             eph = bool((body.get("container") or {}).get("is_ephemeral"))
             if url and eph:
                 urls = self.__dict__.setdefault("_parataro_card_response_urls", {})
-                urls[str(started[4])] = url  # started[4] は msg_ts
+                urls[f"{started[5]}:{started[4]}"] = url  # started[5] は channel_id、[4] は msg_ts
                 while len(urls) > self._APPROVAL_RESOLVED_MAX:
                     urls.pop(next(iter(urls)))
         return started
@@ -183,9 +185,7 @@ def _finalize_interactive_message_wrapped(orig):
     async def _finalize(self, channel_id, msg_ts, original_text, decision_text, placeholder, label,
                         team_id=None, sanitize=True):
         urls = self.__dict__.get("_parataro_card_response_urls")
-        url = urls.pop(str(msg_ts), None) if urls else None
-        if not url and urls:
-            url = urls.pop(str(self._workspace_message_marker(team_id, msg_ts)), None)
+        url = urls.pop(f"{channel_id}:{msg_ts}", None) if urls else None
         if not url:
             return await orig(self, channel_id, msg_ts, original_text, decision_text,
                               placeholder, label, team_id=team_id, sanitize=sanitize)
@@ -212,42 +212,43 @@ def _edit_message_wrapped(orig):
     async def _edit(self, chat_id, message_id, content, **kw):
         # 期限切れの通知は chat.update でカードを書き換えに来るが、ephemeral は書き換えられない
         # (message_not_found)。失敗を返すと Hermes はスレッドへの通常の通知に切り替える。
-        if str(message_id) in (self.__dict__.get("_parataro_ephemeral_cards") or {}):
+        if f"{chat_id}:{message_id}" in (self.__dict__.get("_parataro_ephemeral_cards") or {}):
             return _send_result()(success=False, message_id=message_id, error="ephemeral approval card")
         return await orig(self, chat_id, message_id, content, **kw)
     return _edit
 
 
 def install(warn: bool = True) -> bool:
-    """読み込み済みの全 SlackAdapter クラスをラップする。何度呼んでもよい(済んだクラスは飛ばす)。
+    """読み込み済みの全 SlackAdapter クラスをラップする。何度呼んでもよい(済んだメソッドは飛ばす)。
 
     register() と、Slack プラグインが後から読まれた場合に備えて pre_gateway_dispatch からも呼ぶ。
-    名指しのメソッドが無ければ警告を残してそのラップだけ諦める(既定動作が残る)。
+    名指しのメソッドが無ければ警告を残してそのラップだけ諦め、次の呼び出しで探し直す(既定動作が残る)。
     """
-    global _installed
     mods = _adapter_modules()
     if not mods:
         if warn:
             log.warning("parataro: slack adapter not loaded yet; approval cards keep Hermes default until it is")
         return False
-    for A in mods:
-        cls = A.SlackAdapter
-        if cls.__dict__.get("_parataro_wrapped"):
-            continue
-        wraps = 0
-        for name, factory in (
-            ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
-            ("_begin_interaction", _begin_interaction_wrapped),
-            ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
-            ("edit_message", _edit_message_wrapped),
-        ):
-            orig = getattr(cls, name, None)
-            if orig is None:
-                log.warning("parataro: SlackAdapter.%s not found; approval cards keep Hermes default", name)
-                continue
-            setattr(cls, name, factory(orig))
-            wraps += 1
-        cls._parataro_wrapped = True
-        _installed = True
-        log.info("parataro: ephemeral approval cards installed on %s (%d wraps)", A.__name__, wraps)
+    with _install_lock:
+        for A in mods:
+            cls, wraps = A.SlackAdapter, 0
+            for name, factory in (
+                ("_send_exec_approval_prompt", _send_exec_approval_prompt_wrapped),
+                ("_begin_interaction", _begin_interaction_wrapped),
+                ("_finalize_interactive_message", _finalize_interactive_message_wrapped),
+                ("edit_message", _edit_message_wrapped),
+            ):
+                orig = getattr(cls, name, None)
+                if orig is None:
+                    if warn:
+                        log.warning("parataro: SlackAdapter.%s not found; approval cards keep Hermes default", name)
+                    continue
+                if getattr(orig, "_parataro_wrap", False):
+                    continue
+                fn = factory(orig)
+                fn._parataro_wrap = True
+                setattr(cls, name, fn)
+                wraps += 1
+            if wraps:
+                log.info("parataro: ephemeral approval cards installed on %s (%d wraps)", A.__name__, wraps)
     return True

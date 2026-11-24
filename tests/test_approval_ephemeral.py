@@ -265,7 +265,7 @@ class Click(_StubModules):
         body = _approval_body()
         started = run(begin(ad, ack, body, {"action_id": "hermes_approve_once", "value": "k"}, "approval"))
         self.assertIsNotNone(started)
-        self.assertEqual(ad._parataro_card_response_urls, {"1700.0001": "https://slack.example/resp/abc"})
+        self.assertEqual(ad._parataro_card_response_urls, {"C123:1700.0001": "https://slack.example/resp/abc"})
 
         finalize = au._finalize_interactive_message_wrapped(_FakeAdapter._finalize_interactive_message)
         run(finalize(ad, "C123", "1700.0001", "*exec 承認* `rm`", "承認した @taro",
@@ -326,15 +326,11 @@ class Install(_StubModules):
 
     def setUp(self):
         super().setUp()
-        self._installed_orig = au._installed
-        au._installed = False
         self._orig_methods = {n: getattr(_FakeAdapter, n) for n in self._WRAPPED}
 
     def tearDown(self):
-        au._installed = self._installed_orig
         for n, m in self._orig_methods.items():  # install() はクラスを書き換えるので戻す
             setattr(_FakeAdapter, n, m)
-        _FakeAdapter.__dict__.get("_parataro_wrapped") and delattr(_FakeAdapter, "_parataro_wrapped")
         super().tearDown()
 
     def test_install_wraps_and_send_still_works(self):
