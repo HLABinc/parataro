@@ -48,7 +48,7 @@ mcp_servers:
 # Slack 面で使える道具。シェル・ファイル・コード実行はサンドボックス(下の terminal:)の中だけ。ブラウザは持たせない。
 # cron には持たせない(実行するたび本人以外の会話でも動くため)。
 platform_toolsets:
-  slack: [parataro, web, vision, clarify, skills, todo, terminal, file, code_execution]
+  slack: [parataro, web, vision, skills, todo, terminal, file, code_execution]  # clarify(選択肢ボタン)は使わない。調べて決める
   cron: [parataro, web, vision, skills, todo]
 
 # シェルは会話ごとの使い捨て Docker コンテナ。イメージは bin/parataro sandbox が作る。
