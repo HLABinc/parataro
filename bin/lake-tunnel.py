@@ -13,7 +13,8 @@ import sys
 import threading
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18130
-TARGET = sys.argv[2] if len(sys.argv) > 2 else "172.18.0.2:8130"
+# shortcut: lake-mcp のコンテナ IP を直書き。NAS 再起動で変わる(2026-11-29 に .2 → .3)。NAS に移したらコンテナ名で引く
+TARGET = sys.argv[2] if len(sys.argv) > 2 else "172.18.0.3:8130"
 HOST, TPORT = TARGET.split(":")
 
 RELAY = f"""
