@@ -8,6 +8,7 @@ model:
   provider: "custom"
   base_url: "${PARATARO_MODEL_BASE_URL}"
   api_key: "${PARATARO_MODEL_API_KEY}"
+  supports_vision: true  # レシート画像を直接読む。中継に画像付きで送って答えが返ることを確認済み
 
 timezone: "Asia/Tokyo"
 

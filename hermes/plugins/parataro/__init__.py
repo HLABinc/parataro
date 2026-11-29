@@ -426,7 +426,7 @@ class Plugin:
     def tool_canvas_read(self, args, session_id=None, **_):
         run = self._run_for(session_id)
         cid = args.get("canvas_id") or ""
-        if cid not in run.ctx.readable_canvas_ids:
+        if cid not in run.ctx.readable_canvas_ids and cid not in _shared_canvases():
             return _ok({"found": False})  # この実行で読ませると決めていない Canvas は返さない(c)
         body, meta = self._read_canvas(cid)
         return _ok({"found": True, **meta, "content": body})
@@ -750,6 +750,11 @@ _TYPE_RE = re.compile(r'["\']type["\']\s*:\s*["\']([\w-]+)')
 _DOMAIN_RE = re.compile(r'["\']domain["\']\s*:\s*["\']([\w.-]+)')
 
 
+def _shared_canvases() -> set[str]:
+    """誰の実行からでも読んでよい手順書の Canvas(経費フォームの構成など)。読むだけ。"""
+    return {c.strip() for c in os.environ.get("PARATARO_SHARED_CANVASES", "").split(",") if c.strip()}
+
+
 def _internal_domains() -> set[str]:
     raw = os.environ.get("PARATARO_INTERNAL_DOMAINS", "hlab.college")
     return {d.strip().lower() for d in raw.split(",") if d.strip()}
@@ -923,7 +928,7 @@ def register(ctx):
 
     S = {"type": "string"}
     tools = [
-        ("parataro_canvas_read", p.tool_canvas_read, "この実行で読むと決まった Canvas を読み直す。それ以外の ID は何も返らない。",
+        ("parataro_canvas_read", p.tool_canvas_read, "この実行で読むと決まった Canvas か、共有の手順書 Canvas(経費フォームなど)を読む。それ以外の ID は何も返らない。",
          {"canvas_id": S}, ["canvas_id"]),
         ("parataro_delivery_prefs", p.tool_delivery_prefs, "依頼者でない人に連絡する前に、その人の個人 Canvas の「届け方」の節だけを読む。",
          {"user_id": S}, ["user_id"]),

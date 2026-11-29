@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parents[1] / "hermes" / "plugins" / "parataro"
@@ -133,6 +134,9 @@ class Tools(unittest.TestCase):
         self.run_ctx(ctx)
         self.assertTrue(json.loads(self.p.tool_canvas_read({"canvas_id": "Fmine"}, session_id="s1"))["found"])
         self.assertFalse(json.loads(self.p.tool_canvas_read({"canvas_id": "Fother"}, session_id="s1"))["found"])
+        with unittest.mock.patch.dict(P.os.environ, {"PARATARO_SHARED_CANVASES": "Fexpense, Fx"}):
+            self.assertTrue(json.loads(self.p.tool_canvas_read({"canvas_id": "Fexpense"}, session_id="s1"))["found"])
+            self.assertFalse(json.loads(self.p.tool_canvas_read({"canvas_id": "Fother"}, session_id="s1"))["found"])
 
     def test_other_persons_canvas_returns_only_delivery_section(self):
         self.p.store.x("INSERT INTO canvases VALUES('U2','F2','personal',0)")
