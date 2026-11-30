@@ -88,59 +88,7 @@ setup_meet() {
 }
 
 patch_meet() {
-  # shortcut: 同梱版の誤検知は、同梱のない Hermes を最低要件にしたら直す必要がなくなる。
-  python3 - "$HOME_DIR/plugins/google-meet/__init__.py" <<'EOF'
-import sys
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-
-path = Path(sys.argv[1])
-source = text = path.read_text(encoding='utf-8')
-original = '''    if _core_ships_google_meet():
-        logger.info("google-meet: this Hermes core still ships Google Meet built in; "
-                    "the plugin stays inactive until core drops it")
-        return
-'''
-patched = '''    if _core_ships_google_meet():
-        from hermes_cli.plugins_discovery import _get_enabled_plugins, _get_disabled_plugins
-        if "google_meet" in (_get_enabled_plugins() or ()) and "google_meet" not in _get_disabled_plugins():
-            logger.warning("google-meet: disable the bundled google_meet plugin to use this copy")
-            return
-'''
-registration = '''    for name, schema, handler, emoji in _TOOLS:
-        ctx.register_tool(name=name, toolset="google_meet", schema=schema, handler=handler,
-                          check_fn=check_meet_requirements, emoji=emoji)
-'''
-restricted = '''    from functools import partial
-    from hermes_constants import get_hermes_home
-    from .tools import _err
-
-    def local_notes_only(name, handler, args, **kwargs):
-        if args.get("node") or name == "meet_say":
-            return _err("parataro only takes notes with a local, silent Meet bot")
-        if name == "meet_join":
-            if (args.get("mode") or "transcribe") != "transcribe":
-                return _err("parataro only supports mode=transcribe")
-            if (get_hermes_home() / "parataro.stopped").exists():
-                return _err("parataro is stopped")
-        return handler(args, **kwargs)
-
-    for name, schema, handler, emoji in _TOOLS:
-        ctx.register_tool(name=name, toolset="google_meet", schema=schema,
-                          handler=partial(local_notes_only, name, handler),
-                          check_fn=check_meet_requirements, emoji=emoji)
-'''
-for before, after in ((original, patched), (registration, restricted)):
-    if text.count(after) == 1 and text.count(before) == 0:
-        continue
-    if text.count(before) != 1 or after in text:
-        raise SystemExit(f'{path}: unexpected google-meet v0.4.0 source; review the patch')
-    text = text.replace(before, after)
-if text != source:
-    with NamedTemporaryFile(mode='w', dir=path.parent, encoding='utf-8', delete=False) as tmp:
-        tmp.write(text)
-    Path(tmp.name).replace(path)
-EOF
+  python3 "$ROOT/bin/meet-patch.py" "$HOME_DIR/plugins/google-meet"
 }
 
 allowlist() {  # 利用者の許可リストはワークスペースのメンバー一覧から作る(コード2)
