@@ -6,12 +6,14 @@ PARATARO_OPS_CHANNEL があれば異常をそこに知らせる(cron や launchd
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
 home = Path(sys.argv[1])
+hermes = sys.argv[2] if len(sys.argv) > 2 else "hermes"
 env = {}
 for line in (home / ".env").read_text().splitlines():
     if "=" in line and not line.startswith("#"):
@@ -49,6 +51,18 @@ if pid.exists():
         pass
 checks["gateway"] = "ok" if alive else "not running"
 checks["stopped"] = (home / "parataro.stopped").exists()
+checks["meet"] = "not running"
+if (home / "workspace/meetings/.active.json").is_file():
+    try:
+        result = subprocess.run([hermes, "meet", "status"], capture_output=True, text=True, timeout=15,
+                                env={**os.environ, "HERMES_HOME": str(home)})
+        status = json.loads(result.stdout)
+        if status.get("reason") != "no active meeting":
+            result.check_returncode()
+            if status.get("alive"):
+                checks["meet"] = "active"
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as e:
+        checks["meet"] = f"error: {type(e).__name__}"
 
 jobs_file = home / "cron" / "jobs.json"
 if jobs_file.exists():

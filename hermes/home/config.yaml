@@ -1,7 +1,7 @@
 # parataro 試験版の Hermes 設定。HERMES_HOME=run/home で動かす(普段の ~/.hermes とは別)。
 # 秘密情報は run/home/.env に置く(bin/parataro setup がプロジェクトの .env から作る)。
 
-_config_version: 53
+_config_version: 54
 
 model:
   default: "opencode-go/deepseek-v4.1-flash"  # Devin 解約のため。v4-flash は中継で拒否される。Claude のクォータと食い合わない
@@ -45,11 +45,48 @@ mcp_servers:
       prompts: false
       resources: false
 
-# Slack 面で使える道具。シェル・ファイル・コード実行はサンドボックス(下の terminal:)の中だけ。ブラウザは持たせない。
+# Slack 面で使える道具。シェル・ファイル・コード実行はサンドボックス(下の terminal:)の中だけ。汎用ブラウザは持たせない。
 # cron には持たせない(実行するたび本人以外の会話でも動くため)。
 platform_toolsets:
-  slack: [parataro, web, vision, skills, todo, terminal, file, code_execution]  # clarify(選択肢ボタン)は使わない。調べて決める
+  slack: [parataro, google_meet, web, vision, skills, todo, terminal, file, code_execution]  # clarify(選択肢ボタン)は使わない。調べて決める
   cron: [parataro, web, vision, skills, todo]
+known_plugin_toolsets:
+  # v0.23.5 ではプラグインの道具は面ごとに既定で有効。全体の disabled_toolsets は Slack にも効く。
+  # Slack 以外の既知の面を除外する。新しい面を追加するときはここにも足す。
+  cron: &no_meet [google_meet]
+  cli: *no_meet
+  local: *no_meet
+  acp: *no_meet
+  api_server: *no_meet
+  webhook: *no_meet
+  msgraph_webhook: *no_meet
+  relay: *no_meet
+  a2a: *no_meet
+  bluebubbles: *no_meet
+  buzz: *no_meet
+  dingtalk: *no_meet
+  discord: *no_meet
+  email: *no_meet
+  feishu: *no_meet
+  google_chat: *no_meet
+  irc: *no_meet
+  line: *no_meet
+  matrix: *no_meet
+  mattermost: *no_meet
+  ntfy: *no_meet
+  photon: *no_meet
+  qqbot: *no_meet
+  raft: *no_meet
+  signal: *no_meet
+  simplex: *no_meet
+  sms: *no_meet
+  teams: *no_meet
+  telegram: *no_meet
+  wecom: *no_meet
+  wecom_callback: *no_meet
+  weixin: *no_meet
+  whatsapp: *no_meet
+  whatsapp_cloud: *no_meet
 
 # シェルは会話ごとの使い捨て Docker コンテナ。イメージは bin/parataro sandbox が作る。
 # ホストのパスは一切マウントしないので、Hermes は隔離された箱として扱う。
@@ -77,7 +114,7 @@ group_sessions_per_user: true
 thread_sessions_per_user: true
 
 plugins:
-  enabled: [parataro]
+  enabled: [parataro, google-meet]  # 同梱の旧版は有効にしない。旧名は将来の別名なので disabled に入れない
   hook_callback_timeout: 60
 
 cron:

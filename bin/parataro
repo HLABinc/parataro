@@ -2,9 +2,9 @@
 # parataro 試験版の運用コマンド(コード3)。Mac でも NAS のコンテナでも同じ流儀で使う。
 #   setup     run/home を作る(設定と文書を置き、.env から秘密情報を移す、許可リストを作る)
 #   start     gateway を前景で起動する
-#   stop      全体停止(投稿しない・起床しない)。gateway は動いたまま
+#   stop      全体停止(投稿・起床を止め、Meet から退出する)。gateway は動いたまま
 #   resume    全体停止を解く
-#   status    稼働確認(Slack 接続、モデル到達、見回りの最終成功時刻)
+#   status    稼働確認(Slack、モデル、見回り、Meet)
 #   allowlist ワークスペースのメンバーから許可リストを作り直す
 #   sandbox   シェル用サンドボックスを整える(イメージ、ネットワーク、トークン係、出口制限)
 #   tunnel    Mac から NAS の lake-mcp に届く口を開く(試験用。NAS で動かすときは不要)
@@ -14,6 +14,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HOME_DIR=${PARATARO_HOME:-$ROOT/run/home}
 export HERMES_HOME="$HOME_DIR"
 HERMES=${HERMES_BIN:-hermes}
+MEET_SOURCE=NousResearch/hermes-official-plugins#google-meet
+MEET_SHA=f814c83d070944b376f16b20379867d64cef3d4b
 
 envval() { sed -n "s/^$1=//p" "$2" | tail -1 | tr -d '"'; }
 
@@ -54,8 +56,91 @@ setup() {
   add PARATARO_OPS_CHANNEL "${PARATARO_OPS_CHANNEL:-}"
   add PARATARO_MONTHLY_TOKEN_CAP "${PARATARO_MONTHLY_TOKEN_CAP:-20000000}"
   chmod 600 "$ENV"
+  setup_meet
   allowlist
   echo "setup ok: $HOME_DIR"
+}
+
+meet_pinned() {
+  python3 - "$HOME_DIR/plugins" "$MEET_SHA" <<'EOF'
+import json, sys
+from pathlib import Path
+plugins = Path(sys.argv[1])
+try:
+    record = json.loads((plugins / '.install-metadata.json').read_text())['google-meet']
+except (FileNotFoundError, KeyError):
+    raise SystemExit(1)
+raise SystemExit(not (record.get('revision') == sys.argv[2] and record.get('pinned') is True
+                     and (plugins / 'google-meet' / 'plugin.yaml').is_file()))
+EOF
+}
+
+setup_meet() {
+  if ! meet_pinned; then
+    "$HERMES" plugins install "$MEET_SOURCE" --ref "$MEET_SHA" --yes-deps --no-enable --force
+    meet_pinned || { echo 'google-meet: expected pinned install not found' >&2; exit 1; }
+  fi
+  patch_meet
+  if ! "$HERMES" meet setup >/dev/null; then
+    "$HERMES" meet install
+    "$HERMES" meet setup
+  fi
+}
+
+patch_meet() {
+  # shortcut: 同梱版の誤検知は、同梱のない Hermes を最低要件にしたら直す必要がなくなる。
+  python3 - "$HOME_DIR/plugins/google-meet/__init__.py" <<'EOF'
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+path = Path(sys.argv[1])
+source = text = path.read_text(encoding='utf-8')
+original = '''    if _core_ships_google_meet():
+        logger.info("google-meet: this Hermes core still ships Google Meet built in; "
+                    "the plugin stays inactive until core drops it")
+        return
+'''
+patched = '''    if _core_ships_google_meet():
+        from hermes_cli.plugins_discovery import _get_enabled_plugins, _get_disabled_plugins
+        if "google_meet" in (_get_enabled_plugins() or ()) and "google_meet" not in _get_disabled_plugins():
+            logger.warning("google-meet: disable the bundled google_meet plugin to use this copy")
+            return
+'''
+registration = '''    for name, schema, handler, emoji in _TOOLS:
+        ctx.register_tool(name=name, toolset="google_meet", schema=schema, handler=handler,
+                          check_fn=check_meet_requirements, emoji=emoji)
+'''
+restricted = '''    from functools import partial
+    from hermes_constants import get_hermes_home
+    from .tools import _err
+
+    def local_notes_only(name, handler, args, **kwargs):
+        if args.get("node") or name == "meet_say":
+            return _err("parataro only takes notes with a local, silent Meet bot")
+        if name == "meet_join":
+            if (args.get("mode") or "transcribe") != "transcribe":
+                return _err("parataro only supports mode=transcribe")
+            if (get_hermes_home() / "parataro.stopped").exists():
+                return _err("parataro is stopped")
+        return handler(args, **kwargs)
+
+    for name, schema, handler, emoji in _TOOLS:
+        ctx.register_tool(name=name, toolset="google_meet", schema=schema,
+                          handler=partial(local_notes_only, name, handler),
+                          check_fn=check_meet_requirements, emoji=emoji)
+'''
+for before, after in ((original, patched), (registration, restricted)):
+    if text.count(after) == 1 and text.count(before) == 0:
+        continue
+    if text.count(before) != 1 or after in text:
+        raise SystemExit(f'{path}: unexpected google-meet v0.4.0 source; review the patch')
+    text = text.replace(before, after)
+if text != source:
+    with NamedTemporaryFile(mode='w', dir=path.parent, encoding='utf-8', delete=False) as tmp:
+        tmp.write(text)
+    Path(tmp.name).replace(path)
+EOF
 }
 
 allowlist() {  # 利用者の許可リストはワークスペースのメンバー一覧から作る(コード2)
@@ -134,10 +219,14 @@ case "${1:-}" in
   setup) setup ;;
   allowlist) allowlist ;;
   sandbox) sandbox ;;
-  start) shift; guard; exec "$HERMES" gateway run --accept-hooks "$@" ;;
-  stop) touch "$HOME_DIR/parataro.stopped"; echo "stopped (投稿・起床を止めました)" ;;
+  start) shift; patch_meet; guard; exec "$HERMES" gateway run --accept-hooks "$@" ;;
+  stop)
+    touch "$HOME_DIR/parataro.stopped"
+    if [ -f "$HOME_DIR/workspace/meetings/.active.json" ]; then "$HERMES" meet stop; fi
+    echo "stopped (投稿・起床を止めました)"
+    ;;
   resume) rm -f "$HOME_DIR/parataro.stopped"; echo "resumed" ;;
-  status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" ;;
+  status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" "$HERMES" ;;
   tunnel) exec python3 "$ROOT/bin/lake-tunnel.py" ;;
   test) cd "$ROOT" && exec python3 -m unittest discover -s tests -v ;;
   *) sed -n '2,11p' "$0"; exit 2 ;;

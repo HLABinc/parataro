@@ -25,7 +25,7 @@ bin/parataro setup     # run/home を作る。プロジェクトの .env(slack_b
 bin/parataro sandbox   # シェル用サンドボックスを整える(下の節)
 bin/parataro start     # 前景で起動(Ctrl+C で止まる)
 bin/parataro status    # 稼働確認
-bin/parataro stop      # 全体停止(投稿・起床を止める)。resume で戻す
+bin/parataro stop      # 全体停止(投稿・起床を止め、Meet から退出する)。resume で戻す
 bin/parataro test      # 単体テスト
 ```
 
@@ -35,6 +35,12 @@ bin/parataro test      # 単体テスト
 - Google の共有・完全削除の承認判定は OpenCode Go の Jev (`jev-1.14`) にツール名・引数と内部ドメイン・共有許可リストを送る。`PARATARO_JEV_API_KEY` に Go キーが必要(ローカルプロキシは System One 非対応)。未設定・確認失敗・送信 JSON が 32 KiB 超の場合は、切り詰めず安全側で承認を求める。
 - 誰の実行からでも読んでよい手順書の Canvas は `PARATARO_SHARED_CANVASES`(カンマ区切りの Canvas ID。経費フォームは `F0CMGSYGYEN`)。Bot に Canvas の閲覧権限も要る。
 - 管理コマンドを使える人は `PARATARO_ADMINS`(カンマ区切りの Slack ID)。それ以外の人は `/new` と `/stop` だけ。
+
+## Google Meet の議事録
+
+- Hermes 安定版 v0.23.5 以降。`bin/parataro setup` が公式 `google-meet` v0.4.0 (`f814c83`) と Chromium を準備する。`setup` と `start` は `run/home` 内のプラグインだけを補正する。無効な同梱版との誤衝突を避け、エージェントの Meet ツールをローカル・字幕専用にする。`start` ではダウンロードも再インストールもしない。
+- Slack で Meet URL を明示して依頼する。Bot はゲストとして参加し、主催者の入室許可を待つ。カメラとマイクを切ってライブ字幕を記録するだけで、発話はしない。Slack の返答後も残り、会議終了・指定時間・セッション終了などで退出する。`bin/parataro status` の `meet` は Bot プロセスの稼働を示す(ロビー待ちを含む)。
+- Meet の画面は `hl=en` で開くが、字幕の言語は別設定。v0.4.0 には字幕言語の指定がなく、日本語字幕は未確認。Slack の `meet_join` は保存した Google ログイン状態を使わないため、ゲスト不可の会議には入れない。
 
 ## シェルのサンドボックス
 
