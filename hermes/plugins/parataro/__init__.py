@@ -216,6 +216,9 @@ class Plugin:
             if activity is None:  # 新着がなければモデルを起こさない(E2)
                 return {"action": "block", "message": "[SILENT] no new activity"}
             facts["new_activity"] = activity
+        if trigger == "message" and ctx.requester:  # 初めての人には導入を添える(parataro-onboarding)
+            facts["first_contact"] = self.store.one("SELECT 1 FROM runs WHERE requester=? LIMIT 1",
+                                                    (ctx.requester,)) is None
         if ctx.requester:  # 「私を招待して」に使う。Slack の users:read.email が要る
             facts["requester_email"] = slack.user_email(ctx.requester)
 
@@ -259,6 +262,9 @@ class Plugin:
             space_text = self._doc("default-coc.md")  # CoC がまだない場は既定 CoC の設定で動く
             blocks.append(_fence("space canvas (CoC)", "(まだない。下の既定 CoC で動く)"))
             blocks.append(_fence("default CoC", space_text))
+            if ctx.space:  # モデルは前回を覚えていないので、導入を何度も持ちかけないための数を渡す
+                facts["earlier_requests_here_without_coc"] = self.store.one(
+                    "SELECT COUNT(*) n FROM runs WHERE space=? AND trigger='message'", (ctx.space,))["n"]
         if ctx.space:
             facts["proactive_posts"] = self.store.proactive_stats(ctx.space, None)
             facts["space_tokens_this_month"] = self.store.month_tokens(ctx.space)
