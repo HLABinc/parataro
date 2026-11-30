@@ -51,42 +51,7 @@ platform_toolsets:
   slack: [parataro, google_meet, web, vision, skills, todo, terminal, file, code_execution]  # clarify(選択肢ボタン)は使わない。調べて決める
   cron: [parataro, web, vision, skills, todo]
 known_plugin_toolsets:
-  # v0.23.5 ではプラグインの道具は面ごとに既定で有効。全体の disabled_toolsets は Slack にも効く。
-  # Slack 以外の既知の面を除外する。新しい面を追加するときはここにも足す。
-  cron: &no_meet [google_meet]
-  cli: *no_meet
-  local: *no_meet
-  acp: *no_meet
-  api_server: *no_meet
-  webhook: *no_meet
-  msgraph_webhook: *no_meet
-  relay: *no_meet
-  a2a: *no_meet
-  bluebubbles: *no_meet
-  buzz: *no_meet
-  dingtalk: *no_meet
-  discord: *no_meet
-  email: *no_meet
-  feishu: *no_meet
-  google_chat: *no_meet
-  irc: *no_meet
-  line: *no_meet
-  matrix: *no_meet
-  mattermost: *no_meet
-  ntfy: *no_meet
-  photon: *no_meet
-  qqbot: *no_meet
-  raft: *no_meet
-  signal: *no_meet
-  simplex: *no_meet
-  sms: *no_meet
-  teams: *no_meet
-  telegram: *no_meet
-  wecom: *no_meet
-  wecom_callback: *no_meet
-  weixin: *no_meet
-  whatsapp: *no_meet
-  whatsapp_cloud: *no_meet
+  cron: [google_meet]  # プラグインの道具は一覧に書いても既定で混ざるため、cron では明示的に外す
 
 # シェルは会話ごとの使い捨て Docker コンテナ。イメージは bin/parataro sandbox が作る。
 # ホストのパスは一切マウントしないので、Hermes は隔離された箱として扱う。
