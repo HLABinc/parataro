@@ -46,8 +46,19 @@ def _enable_captions(page):
     return None
 
 
-def _join():
-    pass
+def _join(page, timeout):
+    deadline = time.time() + timeout
+    while True:
+        name_box = _visible(page.locator('input[aria-label*="name" i]'))
+        return
+
+
+def run_bot(pw, context_args):
+    if True:
+        if True:
+            browser = pw.chromium.launch(
+            )
+            context = browser.new_context(**context_args)
 
 
 def _drain_loop(page, state):

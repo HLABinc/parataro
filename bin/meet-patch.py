@@ -180,6 +180,29 @@ LANGUAGE_ATTEMPTS = '''                state.set(captions_on=captions, captions_
             queued = page.evaluate("window.__hermesMeetDrain && window.__hermesMeetDrain()")
 '''
 
+JOIN = '''    deadline = time.time() + timeout
+    while True:
+        name_box = _visible(page.locator('input[aria-label*="name" i]'))
+'''
+GUEST_JOIN = '''    deadline = time.time() + timeout
+    while True:
+        # Newer Meet asks guests to pick "Continue as guest" before the name field appears.
+        guest = _visible(page.get_by_role("button", name="Continue as guest", exact=True))
+        if guest is not None:
+            _quiet(lambda: guest.click(timeout=3_000))
+        name_box = _visible(page.locator('input[aria-label*="name" i]'))
+'''
+CONTEXT = '''            )
+            context = browser.new_context(**context_args)
+'''
+CURRENT_UA = '''            )
+            # Meet rejects the stale Chrome/124 UA (and HeadlessChrome) with "You can't join this video call".
+            os_part = "Macintosh; Intel Mac OS X 10_15_7" if sys.platform == "darwin" else "X11; Linux x86_64"
+            context_args["user_agent"] = (f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                          f"Chrome/{browser.version.split('.')[0]}.0.0.0 Safari/537.36")
+            context = browser.new_context(**context_args)
+'''
+
 
 def patch(path, replacements):
     source = text = path.read_text(encoding="utf-8")
@@ -196,7 +219,8 @@ def main(plugin):
     changes = {
         plugin / "__init__.py": ((REGISTER, ALLOW_EXTERNAL), (TOOLS, NOTES_ONLY)),
         plugin / "meet_bot.py": ((STATUS, LANGUAGE_STATUS), (OBSERVE, REATTACH), (CAPTIONS, SELECT_LANGUAGE),
-                                 (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS)),
+                                 (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS),
+                                 (JOIN, GUEST_JOIN), (CONTEXT, CURRENT_UA)),
     }
     checked = {path: patch(path, replacements) for path, replacements in changes.items()}
     for path, (source, text) in checked.items():
