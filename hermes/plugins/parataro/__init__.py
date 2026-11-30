@@ -283,7 +283,7 @@ class Plugin:
                     "message": f"{tool_name} は Canvas の設定(シェル: 使わない)で止められています。"
                                "断るだけにせず、相手がコピーして使える文面・手順・下書きを返してください"}
         if tool_name in _GOOGLE_GATE_TOOLS:
-            return _needs_google_gate(args, st)
+            return _needs_google_gate(tool_name, args, st)
         return None
 
     def post_approval_response(self, choice=None, **_):
@@ -737,17 +737,10 @@ def _brief(m: dict) -> dict:
 # 実行系の道具は会話ごとの Docker サンド箱(gws/google-token 入り)で動く。
 # 組織外への共有・招待と完全削除は人の承認を通す。見るのは実行系だけ。
 _GOOGLE_GATE_TOOLS = {"terminal", "process_manage", "execute_code", "write_file", "patch"}
-_GOOGLE_SHARE_RE = re.compile(
-    r"permissions\s+(?:create|update)"           # gws drive permissions create|update
-    r"|events\s+(?:insert|patch|update)"          # gws calendar events …
-    r"|acl\s+(?:insert|patch|update)"             # gws calendar acl …(カレンダー共有)
-    r"|/permissions\b"                            # …/files/<id>/permissions への REST
-    r"|calendar/v3/[^'\"\s]*events", re.I)
-_GOOGLE_DELETE_RE = re.compile(
-    r"files\s+delete|emptyTrash|DELETE\s+(?:-\S+\s+)*\S*drive/v[23]/files/", re.I)
-_EMAIL_RE = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
-_TYPE_RE = re.compile(r'["\']type["\']\s*:\s*["\']([\w-]+)')
-_DOMAIN_RE = re.compile(r'["\']domain["\']\s*:\s*["\']([\w.-]+)')
+# 誤って共有を通すより承認を増やす方が安全なので、曖昧な判断も承認に回す。
+_GOOGLE_SHARE_THRESHOLD = 0.3
+# 完全削除は復元できないので、低い確率から人に確認する。
+_GOOGLE_DELETE_THRESHOLD = 0.3
 
 
 def _shared_canvases() -> set[str]:
@@ -760,74 +753,41 @@ def _internal_domains() -> set[str]:
     return {d.strip().lower() for d in raw.split(",") if d.strip()}
 
 
-def _is_internal(domain: str) -> bool:
-    d = domain.lower().rstrip(".")
-    return any(d == dom or d.endswith("." + dom) for dom in _internal_domains())
+def _needs_google_gate(tool_name, args, settings: dict | None = None) -> dict | None:
+    from . import jev
 
-
-def _all_strings(v):
-    if isinstance(v, str):
-        yield v
-    elif isinstance(v, dict):
-        for k, x in v.items():
-            yield from _all_strings(k)
-            yield from _all_strings(x)
-    elif isinstance(v, (list, tuple)):
-        for x in v:
-            yield from _all_strings(x)
-
-
-def _needs_google_gate(args, settings: dict | None = None) -> dict | None:
-    # shortcut: plain string scan; obfuscated/encoded code bypasses it, upgrade to an egress proxy that inspects Google API calls if that matters.
+    # shortcut: instructions planted in args can sway Jev; file-loaded or encoded calls can evade it, upgrade to Google API egress inspection if needed.
     st = settings or {}
-    texts = list(_all_strings(args))
-    sharing = any(_GOOGLE_SHARE_RE.search(t) for t in texts)
-    deleting = any(_GOOGLE_DELETE_RE.search(t) for t in texts)
-    if not (sharing or deleting):
-        return None
-    external: list[str] = []
-    for t in texts:
-        external.extend(m.group(0) for m in _EMAIL_RE.finditer(t) if not _is_internal(m.group(1)))
-    for t in texts:
-        ty = _TYPE_RE.search(t)
-        # drive の anyone と、カレンダー ACL の default(公開カレンダー)をパブリック扱いにする
-        if ty and ty.group(1).lower() in ("anyone", "default"):
-            external.append("パブリック")
-        elif ty and ty.group(1).lower() == "domain":
-            dm = _DOMAIN_RE.search(t)
-            if dm and not _is_internal(dm.group(1)):
-                external.append(f"ドメイン {dm.group(1)}")
-    # rule_key の nonce:「常に許可」が command_allowlist に残っても二度と合致しないよう、承認は毎回1回限り
-    nonce = secrets.token_hex(4)
-    if deleting:
-        if st.get("full_delete") == "禁止":
-            return {"action": "block",
-                    "message": "完全削除は Canvas の設定(完全削除: 禁止)で止められています。断るだけにせず、"
-                               "ゴミ箱に移す方法(trashed: true)や人に頼む文面を渡してください"}
-        # 「実行してよいですか」で終える形は外への共有の文言と揃える。対象が組織外なら前段に足す
-        msg = "Google Drive のファイルを完全に削除しようとしています。元に戻せません。実行してよいですか"
-        if external:
-            msg = (f"組織外({', '.join(dict.fromkeys(external))})にある Google Drive のファイルを"
-                   "完全に削除しようとしています。元に戻せません。実行してよいですか")
-        # 承認カードの「常に許可」が全削除を許さないよう、キーをこの呼び出しの中身に絞る
-        digest = hashlib.sha256("\n".join(texts).encode()).hexdigest()[:12]
-        return {"action": "approve", "message": msg,
-                "rule_key": f"parataro:google-delete:{digest}:{nonce}"}
-    if external:
-        if st.get("external_share") == "禁止":
-            return {"action": "block",
-                    "message": "組織外への共有・招待は Canvas の設定(組織外への共有: 禁止)で止められています。"
-                               "断るだけにせず、相手が自分で共有・招待できるようリンクや手順を渡してください"}
-        if st.get("external_share") == "そのまま":
-            return None
-        targets = sorted(set(external))
-        allow = ST.allowlist(st)
-        gated = [t for t in targets if not ST.is_allowlisted(t, allow)]
-        if not gated:
-            return None  # 全部が「承認なしで共有してよい相手」
-        digest = hashlib.sha256(",".join(t.lower() for t in gated).encode()).hexdigest()[:12]
+    digest = "unserializable"
+    # 「常に許可」が残っても二度と合致しないよう、承認は毎回1回限り。
+    nonce = secrets.token_hex(16)
+    try:
+        args_text = json.dumps(args, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        digest = hashlib.sha256(args_text.encode()).hexdigest()[:12]
+        share, delete = jev.check(tool_name, args, _internal_domains(), ST.allowlist(st))
+    except Exception:
+        # エラー本文には送信した引数や認証情報が含まれ得るので記録しない。
+        log.warning("parataro: Jev Google approval check failed")
         return {"action": "approve",
-                "message": f"組織外({', '.join(dict.fromkeys(gated))})への共有・招待を含みます。実行してよいですか",
+                "message": "Google の共有・完全削除の安全確認ができませんでした。実行してよいですか",
+                "rule_key": f"parataro:google-check-failed:{digest}:{nonce}"}
+    sharing = share >= _GOOGLE_SHARE_THRESHOLD and st.get("external_share") != "そのまま"
+    deleting = delete >= _GOOGLE_DELETE_THRESHOLD
+    if deleting and st.get("full_delete") == "禁止":
+        return {"action": "block",
+                "message": "完全削除は Canvas の設定(完全削除: 禁止)で止められています。断るだけにせず、"
+                           "ゴミ箱に移す方法(trashed: true)や人に頼む文面を渡してください"}
+    if sharing and st.get("external_share") == "禁止":
+        return {"action": "block",
+                "message": "組織外への共有・招待は Canvas の設定(組織外への共有: 禁止)で止められています。"
+                           "断るだけにせず、相手が自分で共有・招待できるようリンクや手順を渡してください"}
+    if deleting:
+        return {"action": "approve",
+                "message": "Google Drive のファイルを完全に削除しようとしています。元に戻せません。実行してよいですか",
+                "rule_key": f"parataro:google-delete:{digest}:{nonce}"}
+    if sharing:
+        return {"action": "approve",
+                "message": "組織外への共有・招待を含みます。実行してよいですか",
                 "rule_key": f"parataro:google-external-share:{digest}:{nonce}"}
     return None
 

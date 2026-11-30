@@ -26,6 +26,7 @@ def get(url, headers):
 
 
 checks = {}
+checks["jev_key"] = "configured (reachability not checked)" if env.get("PARATARO_JEV_API_KEY", "").strip() else "missing (approval required)"
 try:
     d = get("https://slack.com/api/auth.test", {"Authorization": "Bearer " + env["SLACK_BOT_TOKEN"]})
     checks["slack"] = "ok" if d.get("ok") else d.get("error")

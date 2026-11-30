@@ -32,6 +32,7 @@ bin/parataro test      # 単体テスト
 - `run/home` は普段の `~/.hermes` とは別の Hermes ホーム。文書とプラグインはリポジトリへのリンクなので、直せば次のセッションから効く(プラグインのコードは再起動で効く)。
 - 応答する場は `run/home/.env` の `SLACK_ALLOWED_CHANNELS`(既定は #bot_test)。DM は許可リストの人なら誰でも。
 - モデルは `PARATARO_MODEL_BASE_URL`(既定は手元のプロキシ `127.0.0.1:10100`)。`config.yaml` の `model.default` で変える。
+- Google の共有・完全削除の承認判定は OpenCode Go の Jev (`jev-1.14`) にツール名・引数と内部ドメイン・共有許可リストを送る。`PARATARO_JEV_API_KEY` に Go キーが必要(ローカルプロキシは System One 非対応)。未設定・確認失敗・送信 JSON が 32 KiB 超の場合は、切り詰めず安全側で承認を求める。
 - 誰の実行からでも読んでよい手順書の Canvas は `PARATARO_SHARED_CANVASES`(カンマ区切りの Canvas ID。経費フォームは `F0CMGSYGYEN`)。Bot に Canvas の閲覧権限も要る。
 - 管理コマンドを使える人は `PARATARO_ADMINS`(カンマ区切りの Slack ID)。それ以外の人は `/new` と `/stop` だけ。
 

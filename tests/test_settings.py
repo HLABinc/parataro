@@ -3,6 +3,7 @@
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parents[1] / "hermes" / "plugins" / "parataro"
@@ -67,16 +68,10 @@ class Parse(unittest.TestCase):
         self.assertEqual(e["shell"], "使う")           # Space が個人に勝つ
         self.assertEqual(e["full_delete"], "禁止")      # Space にないキーは個人が残る
 
-    def test_allowlist_and_matching(self):
+    def test_allowlist(self):
         e = ST.effective("- 承認なしで共有してよい相手: Partner.Example.com、 friend@x.org", None)
         allow = ST.allowlist(e)
         self.assertEqual(allow, ["partner.example.com", "friend@x.org"])
-        self.assertTrue(ST.is_allowlisted("a@partner.example.com", allow))
-        self.assertTrue(ST.is_allowlisted("a@sub.partner.example.com", allow))
-        self.assertTrue(ST.is_allowlisted("ドメイン partner.example.com", allow))
-        self.assertTrue(ST.is_allowlisted("friend@x.org", allow))
-        self.assertFalse(ST.is_allowlisted("other@elsewhere.net", allow))
-        self.assertFalse(ST.is_allowlisted("パブリック", allow))
 
     def test_default_docs_parse_to_defaults(self):
         home = Path(__file__).resolve().parents[1] / "hermes" / "home" / "parataro"
@@ -104,8 +99,12 @@ class GateWithSettings(unittest.TestCase):
                      " --json '{\"role\":\"writer\",\"type\":\"user\",\"emailAddress\":\"x@gmail.com\"}'"}
 
     def setUp(self):
+        from parataro import jev
         self.p = P.Plugin(hermes_ctx=None)
         self.sid = _run_with(self.p, dict(ST.DEFAULTS))
+        patcher = patch.object(jev, "check", return_value=(0.99, 0.01))
+        self.judgment = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def g(self, tool, args, sid="s1"):
         return self.p.pre_tool_call(tool_name=tool, args=args, session_id=sid)
@@ -125,7 +124,10 @@ class GateWithSettings(unittest.TestCase):
 
     def test_allowlisted_domain_passes_other_domain_still_gated(self):
         self.p._runs["s1"].settings["share_without_approval"] = "gmail.com"
-        self.assertIsNone(self.g("terminal", self.EXT))  # x@gmail.com はリスト済み
+        self.judgment.return_value = (0.01, 0.01)  # Jev が許可リストを判定する
+        self.assertIsNone(self.g("terminal", self.EXT))
+        self.assertEqual(self.judgment.call_args.args[3], ["gmail.com"])
+        self.judgment.return_value = (0.99, 0.01)
         other = {"command": "gws drive permissions create --params '{\"fileId\":\"F\"}'"
                            " --json '{\"role\":\"writer\",\"type\":\"user\",\"emailAddress\":\"y@outlook.com\"}'"}
         self.assertEqual(self.g("terminal", other)["action"], "approve")
@@ -137,11 +139,13 @@ class GateWithSettings(unittest.TestCase):
         self.assertEqual(self.g("terminal", a)["action"], "approve")
 
     def test_delete_forbidden_blocks(self):
+        self.judgment.return_value = (0.01, 0.99)
         self.p._runs["s1"].settings["full_delete"] = "禁止"
         d = self.g("terminal", {"command": "gws drive files delete --params '{\"fileId\":\"F\"}'"})
         self.assertEqual(d["action"], "block")
 
     def test_delete_default_still_gated(self):
+        self.judgment.return_value = (0.01, 0.99)
         d = self.g("terminal", {"command": "gws drive files delete --params '{\"fileId\":\"F\"}'"})
         self.assertEqual(d["action"], "approve")
 

@@ -66,8 +66,8 @@ gws calendar events insert --params '{"calendarId": "primary", "sendUpdates": "a
 
 ## 共有・削除と承認
 
-- hlab.college 以外への共有・招待(`gws drive permissions create` の `type: "user"` に外部アドレス、`type: "anyone"` など)と、ゴミ箱を通さない完全削除(`gws drive files delete`)は、実行すると Slack で依頼者への承認が求められる。禁止ではない。承認が否認・期限切れになったら、本人が自分でできるようリンクや手順を渡す。
-- カレッジ内への共有は承認なしでよい:
+- hlab.college 以外への共有・招待(`gws drive permissions create` の `type: "user"` に外部アドレス、`type: "anyone"` など)と、ゴミ箱を通さない完全削除(`gws drive files delete`、ゴミ箱を空にする操作)は Jev が判定し、原則 Slack で依頼者への承認を求める。Canvas で「禁止」ならブロックし、組織外共有の「そのまま」・共有許可リストも反映する(公開共有は許可リストの対象外)。確認できない場合も承認を求める。承認が否認・期限切れになったら、本人が自分でできるようリンクや手順を渡す。
+- カレッジ内への共有は通常承認なしでよい(安全確認ができない場合を除く):
 
 ```bash
 gws drive permissions create --params '{"fileId": "<fileID>", "supportsAllDrives": true}' --json '{"type": "user", "role": "writer", "emailAddress": "<相手の hlab.college アドレス>"}'

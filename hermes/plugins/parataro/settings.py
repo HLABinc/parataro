@@ -80,23 +80,6 @@ def allowlist(settings: dict) -> list[str]:
     return [x.strip().lower() for x in _LIST_SPLIT_RE.split(raw) if x.strip()]
 
 
-def is_allowlisted(target: str, entries: list[str]) -> bool:
-    """「x@example.com」「example.com」「ドメイン example.com」「パブリック」の表示名を照合する。"""
-    t = target.strip().lower()
-    if not t or t == "パブリック":
-        return False  # 公開共有に寛容リストは効かない
-    t = t.removeprefix("ドメイン").strip()
-    candidate = t.partition("@")[2] if "@" in t else t  # メールならドメイン部、そのままなら全体
-    for e in entries:
-        e = e.removeprefix("ドメイン").strip()
-        if "@" in e:
-            if t == e:
-                return True
-        elif candidate and (candidate == e or candidate.endswith("." + e)):
-            return True
-    return False
-
-
 def work_folder_id(value: str | None) -> str | None:
     """作業フォルダの値(URL か ID)からフォルダ ID を取り出す。取れなければ None。"""
     if not value:
