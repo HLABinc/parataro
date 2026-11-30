@@ -18,6 +18,9 @@ UNPATCHED = '''def register(ctx):
         ctx.register_tool(name=name, toolset="google_meet", schema=schema, handler=handler,
                           check_fn=check_meet_requirements, emoji=emoji)
 '''
+UNPATCHED_TOOLS = '''    def _local():
+        return pm.start(**common, session_id=_kw.get("session_id") or None)
+'''
 UNPATCHED_BOT = '''_STATUS_FIELDS = (
     ("captionsOn", "captions_on", False),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
@@ -85,6 +88,7 @@ class MeetOps(unittest.TestCase):
         self.bot = self.source.with_name("meet_bot.py")
         (self.home / "upstream.py").write_text(UNPATCHED, encoding="utf-8")
         (self.home / "upstream_bot.py").write_text(UNPATCHED_BOT, encoding="utf-8")
+        (self.home / "upstream_tools.py").write_text(UNPATCHED_TOOLS, encoding="utf-8")
         fake = self.home / "hermes"
         fake.write_text('''#!/bin/sh
 set -eu
@@ -97,6 +101,7 @@ case "$1 $2" in
     touch "$HERMES_HOME/plugins/google-meet/plugin.yaml"
     cp "$HERMES_HOME/upstream.py" "$HERMES_HOME/plugins/google-meet/__init__.py"
     cp "$HERMES_HOME/upstream_bot.py" "$HERMES_HOME/plugins/google-meet/meet_bot.py"
+    cp "$HERMES_HOME/upstream_tools.py" "$HERMES_HOME/plugins/google-meet/tools.py"
     ;;
   'meet install') [ "$#" = 2 ]; touch "$HERMES_HOME/chromium" ;;
   'meet setup') [ -f "$HERMES_HOME/chromium" ] ;;
@@ -119,6 +124,7 @@ esac
 
     def test_start_repairs_only_the_expected_source_without_installing(self):
         self.source.parent.mkdir(parents=True)
+        self.source.with_name("tools.py").write_text(UNPATCHED_TOOLS, encoding="utf-8")
         self.source.write_text(UNPATCHED, encoding="utf-8")
         self.bot.write_text(UNPATCHED_BOT, encoding="utf-8")
         docker = self.home / "docker"
@@ -138,6 +144,7 @@ esac
 
     def test_caption_patch_is_idempotent(self):
         self.source.parent.mkdir(parents=True)
+        self.source.with_name("tools.py").write_text(UNPATCHED_TOOLS, encoding="utf-8")
         self.source.write_text(UNPATCHED, encoding="utf-8")
         installed = SCRIPT.parents[1] / "run/home/plugins/google-meet/meet_bot.py"
         if installed.is_file():

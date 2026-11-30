@@ -39,8 +39,8 @@ bin/parataro test      # 単体テスト
 ## Google Meet の議事録
 
 - Hermes 安定版 v0.23.5 以降。`bin/parataro setup` が公式 `google-meet` v0.4.0 (`f814c83`) と Chromium を準備する。`setup` と `start` は `run/home` 内のプラグインだけを補正する。無効な同梱版との誤衝突を避け、エージェントの Meet ツールをローカル・字幕専用にする。`start` ではダウンロードも再インストールもしない。
-- Slack で Meet URL を明示して依頼する。Bot はゲストとして参加し、主催者の入室許可を待つ。カメラとマイクを切ってライブ字幕を記録するだけで、発話はしない。Slack の返答後も残り、会議終了・指定時間・セッション終了などで退出する。`bin/parataro status` の `meet` は Bot プロセスの稼働を示す(ロビー待ちを含む)。
-- Meet の画面は `hl=en` で開く。Bot は字幕をオンにした後、発話言語を日本語に設定する（変更する場合は起動時の環境変数 `HERMES_MEET_CAPTION_LANGUAGE` に英語の言語名を指定）。`status.json` の `captionLanguage` は `set`（選択を確認）、`failed`（設定失敗）、`unknown`（未確定）。失敗時は `captionLanguageError` に理由が残り、字幕の記録は続く。ゲストでの日本語字幕は実際の会議でのテストまで未確認。Slack の `meet_join` は保存した Google ログイン状態を使わないため、ゲスト不可の会議には入れない。
+- Slack で Meet URL を明示して依頼する。Bot は `hermes meet auth` で保存した Bot 用ユーザー(`smkt.concierge@hlab.college`)のログインで参加する(未保存ならゲスト。hlab.college の会議はゲストを弾く)。カメラとマイクを切ってライブ字幕を記録するだけで、発話はしない。Slack の返答後も残り、会議終了・指定時間・セッション終了などで退出する。`bin/parataro status` の `meet` は Bot プロセスの稼働を示す(ロビー待ちを含む)。
+- Meet の画面は `hl=en` で開く。Bot は字幕をオンにした後、発話言語を日本語に設定する（変更する場合は起動時の環境変数 `HERMES_MEET_CAPTION_LANGUAGE` に英語の言語名を指定）。`status.json` の `captionLanguage` は `set`（選択を確認）、`failed`（設定失敗）、`unknown`（未確定）。失敗時は `captionLanguageError` に理由が残り、字幕の記録は続く。日本語字幕は実際の会議でのテストまで未確認。ログイン情報は `run/home/workspace/meetings/auth.json`(権限 600)。
 
 ## シェルのサンドボックス
 

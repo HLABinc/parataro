@@ -203,6 +203,15 @@ CURRENT_UA = '''            )
             context = browser.new_context(**context_args)
 '''
 
+LOCAL_JOIN = '''        return pm.start(**common, session_id=_kw.get("session_id") or None)
+'''
+SIGNED_IN_JOIN = '''        # parataro: Slack joins also use the bot user's saved sign-in (hermes meet auth); hlab.college rejects guests.
+        from hermes_constants import get_hermes_home
+        auth = get_hermes_home() / "workspace" / "meetings" / "auth.json"
+        return pm.start(**common, session_id=_kw.get("session_id") or None,
+                        auth_state=str(auth) if auth.is_file() else None)
+'''
+
 
 def patch(path, replacements):
     source = text = path.read_text(encoding="utf-8")
@@ -221,6 +230,7 @@ def main(plugin):
         plugin / "meet_bot.py": ((STATUS, LANGUAGE_STATUS), (OBSERVE, REATTACH), (CAPTIONS, SELECT_LANGUAGE),
                                  (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS),
                                  (JOIN, GUEST_JOIN), (CONTEXT, CURRENT_UA)),
+        plugin / "tools.py": ((LOCAL_JOIN, SIGNED_IN_JOIN),),
     }
     checked = {path: patch(path, replacements) for path, replacements in changes.items()}
     for path, (source, text) in checked.items():
