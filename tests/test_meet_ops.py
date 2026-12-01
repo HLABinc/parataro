@@ -1,10 +1,13 @@
 """Meet のセットアップと停止。Hermes も Slack もなしで動く。"""
 
 import os
+import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bin/parataro"
@@ -21,12 +24,27 @@ UNPATCHED = '''def register(ctx):
 UNPATCHED_TOOLS = '''    def _local():
         return pm.start(**common, session_id=_kw.get("session_id") or None)
 '''
+PATCH = runpy.run_path(str(SCRIPT.with_name("meet-patch.py")))
 UNPATCHED_BOT = '''_STATUS_FIELDS = (
+    ("transcriptLines", "transcript_lines", 0),
     ("captionsOn", "captions_on", False),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
 )
+
+
+class _BotState:
+    def __init__(self, out_dir: Path, meeting_id: str, url: str):
+        self.__dict__.update({attr: default for _, attr, default in _STATUS_FIELDS if attr})
+''' + PATCH["RECORD"] + '''
+    def _flush(self):
+        pass
+
+
 _CAPTION_OBSERVER_JS = r"""
-  function attach() {
+(() => {
+  if (window.__hermesMeetInstalled) return;
+  window.__hermesMeetInstalled = true;
+''' + PATCH["OBSERVER_START"] + '''  function attach() {
     const el = document.querySelector(captionSelector);
     if (!el) return false;
     new MutationObserver(() => scan(el)).observe(el, { childList: true, subtree: true, characterData: true });
@@ -39,6 +57,7 @@ _CAPTION_OBSERVER_JS = r"""
   if (!attach()) {
     const iv = setInterval(() => { if (attach()) clearInterval(iv); }, 1500);
   }
+''' + PATCH["OBSERVER_END"] + '''})();
 """
 
 
@@ -62,7 +81,7 @@ def run_bot(pw, context_args):
             browser = pw.chromium.launch(
             )
             context = browser.new_context(**context_args)
-
+''' + PATCH["LEAVE"] + '''
 
 def _drain_loop(page, state):
     last_admission_check = last_captions_check = last_presence_check = 0.0
@@ -73,7 +92,7 @@ def _drain_loop(page, state):
             if captions is not None:
                 state.set(captions_on=captions, captions_enabled_attempted=True)
         try:
-            queued = page.evaluate("window.__hermesMeetDrain && window.__hermesMeetDrain()")
+''' + PATCH["DRAIN_LOOP"] + '''                pass  # upstream continues with realtime barge-in here
         except Exception:
             return
 '''
@@ -146,11 +165,8 @@ esac
         self.source.parent.mkdir(parents=True)
         self.source.with_name("tools.py").write_text(UNPATCHED_TOOLS, encoding="utf-8")
         self.source.write_text(UNPATCHED, encoding="utf-8")
-        installed = SCRIPT.parents[1] / "run/home/plugins/google-meet/meet_bot.py"
-        if installed.is_file():
-            shutil.copyfile(installed, self.bot)
-        else:
-            self.bot.write_text(UNPATCHED_BOT, encoding="utf-8")
+        # Exercise migration from the previous patch even on a clean checkout.
+        self.bot.write_text(UNPATCHED_BOT.replace(PATCH["OBSERVE"], PATCH["REATTACH"]), encoding="utf-8")
         cmd = ["sh", "-c", DEFINITIONS + "\npatch_meet", str(SCRIPT)]
         subprocess.run(cmd, env=self.env, check=True)
         patched = self.bot.read_bytes()
@@ -162,6 +178,75 @@ esac
         self.assertEqual(snapshot, [(p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
                                     for p in (self.source, self.bot)])
         self.assertFalse((self.home / "calls").exists())
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js needed to exercise the caption observer")
+    def test_observer_ignores_transient_splits_and_flushes_the_latest_text(self):
+        script = r'''
+const assert = require('node:assert/strict');
+let now = 0;
+let root;
+const box = (speaker, ...childNodes) => ({
+  childNodes,
+  closest: () => ({querySelector: () => speaker ? {textContent: speaker} : null}),
+  matches: () => true,
+});
+const region = (...boxes) => ({querySelectorAll: () => boxes});
+const window = {};
+const document = {querySelector: () => root};
+const performance = {now: () => now};
+const setInterval = () => {};
+class MutationObserver { observe() {} disconnect() {} }
+const a = {textContent: '今日は哀'};
+const b = {textContent: '田中'};
+const c = {textContent: 'はい'};
+const alice = box('Alice', a);
+root = region(alice);
+(() => {
+''' + PATCH["ROW_CAPTIONS"] + r'''
+})();
+const drain = (t, final = false) => {
+  now = t;
+  return window.__hermesMeetDrain({final}).map(({id, speaker, text}) => [id, speaker, text]);
+};
+assert.deepEqual(drain(0), []);
+alice.childNodes.push(b);
+assert.deepEqual(drain(500), []);
+alice.childNodes.pop();
+a.textContent = '来週の会場は田中';
+assert.deepEqual(drain(1000), []);
+assert.deepEqual(drain(4000), [[1, 'Alice', '来週の会場は田中']]);
+alice.childNodes.push(b); // Meet reuses even the text node of a temporary split.
+a.textContent = '来週の会場は';
+assert.deepEqual(drain(4200), []);
+assert.deepEqual(drain(7200), [[1, 'Alice', '来週の会場は']]);
+root = region(alice, box('Bob', c));
+assert.deepEqual(drain(7300), [[2, 'Alice', '田中']]);
+c.textContent = 'はい、確認します';
+assert.deepEqual(drain(7400, true), [[3, 'Bob', 'はい、確認します']]);
+assert.deepEqual(drain(7500, true), []);
+'''
+        subprocess.run(["node", "-"], input=script, text=True, check=True)
+
+    def test_caption_block_revisions_and_final_drain(self):
+        self.bot.parent.mkdir(parents=True)
+        self.bot.write_text(UNPATCHED_BOT, encoding="utf-8")
+        _, patched = PATCH["patch"](self.bot, [(PATCH["RECORD"], PATCH["RECORD_BLOCK"])])
+        bot = {"Path": Path, "time": time}
+        exec(patched, bot)
+        state = bot["_BotState"](self.home, "test", "")
+        page = Mock()
+        page.evaluate.return_value = [{"speaker": "", "text": "今日は哀愁", "id": 1}]
+        list(state.drain_captions(page))
+        page.evaluate.return_value = [
+            {"speaker": "Alice", "text": "来週", "id": 1},
+            {"speaker": "Bob", "text": "はい", "id": 2},
+            {"speaker": "Alice", "text": "来週", "id": 3},
+        ]
+        self.assertEqual(list(state.drain_captions(page, final=True)), ["Alice", "Bob", "Alice"])
+        self.assertEqual(page.evaluate.call_args.args[1], {"final": True, "live": False})
+        lines = state.transcript_path.read_text().splitlines()
+        self.assertEqual([line.split("] ", 1)[1] for line in lines], ["Alice: 来週", "Bob: はい", "Alice: 来週"])
+        self.assertEqual(state.transcript_lines, 3)
 
     def test_stop_leaves_a_meeting_and_is_idempotent(self):
         active = self.home / "workspace/meetings/.active.json"

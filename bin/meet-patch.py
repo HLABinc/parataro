@@ -77,6 +77,178 @@ REATTACH = '''  let current = null;
   attach();
   setInterval(attach, 1500);
 '''
+OBSERVER_START = r'''  window.__hermesMeetQueue = [];
+
+  const captionSelector = '[role="region"][aria-label*="aption" i], ' +
+                          'div[jsname="YSxPC"], ' +  // legacy
+                          'div[jsname="tgaKEf"]';    // current (Apr 2026)
+
+  function pushEntry(speaker, text) {
+    if (!text || !text.trim()) return;
+    window.__hermesMeetQueue.push({
+      ts: Date.now(),
+      speaker: (speaker || '').trim(),
+      text: text.trim(),
+    });
+  }
+
+  function scan(root) {
+    // Meet captions render as rows of speaker label + text block. Selectors
+    // vary across Meet rewrites; try a few shapes and fall back to raw text.
+    const rows = root.querySelectorAll('div[jsname="dsyhDe"], div.CNusmb, div.TBMuR');
+    if (rows.length) {
+      rows.forEach((row) => {
+        const spkEl = row.querySelector('div.KcIKyf, div.zs7s8d, span[jsname="YSxPC"]');
+        const txtEl = row.querySelector('div.bh44bd, span[jsname="tgaKEf"], div.iTTPOb');
+        pushEntry(spkEl ? spkEl.innerText : '', txtEl ? txtEl.innerText : row.innerText);
+      });
+      return;
+    }
+    // Fallback: treat the whole region's innerText as one anonymous line.
+    pushEntry('', (root.innerText || '').split('\n').filter(Boolean).pop());
+  }
+
+'''
+OBSERVER_END = '''
+  window.__hermesMeetDrain = () => {
+    const out = window.__hermesMeetQueue.slice();
+    window.__hermesMeetQueue = [];
+    return out;
+  };
+'''
+ROW_CAPTIONS = r'''  const captionSelector = '[role="region"][aria-label*="aption" i]';
+  const textSelector = '.VbkSUe, div.bh44bd, span[jsname="tgaKEf"], div.iTTPOb';
+  const rowSelector = '.nMcdL, div[jsname="dsyhDe"], div.CNusmb, div.TBMuR';
+  const nameSelector = '.KcIKyf, .zs7s8d, span[jsname="YSxPC"]';
+  const queue = [];
+  const retired = new WeakSet();
+  const written = new WeakSet();
+  const settleMs = 3000;
+  let active = null;
+  let nextId = 0;
+
+  function emit(text = active?.text) {
+    if (!text || text === active.sentText && active.speaker === active.sentSpeaker) return;
+    queue.push({id: active.id, speaker: active.speaker, text});
+    active.sentText = text;
+    active.sentSpeaker = active.speaker;
+  }
+
+  function scan(root) {
+    const now = performance.now();
+    let found = false;
+    for (const box of root?.querySelectorAll(textSelector) || []) {
+      if (retired.has(box)) continue;
+      const row = box.closest(rowSelector) || box.parentElement;
+      const speaker = row.querySelector(nameSelector)?.textContent.trim() || '';
+      // Meet keeps history in one box and sometimes splits and rejoins its live tail.
+      const blocks = Array.from(box.matches('.VbkSUe') ? box.childNodes : [box])
+        .filter(node => !written.has(node) && node.textContent.trim());
+      if (!blocks.length) continue;
+      if (active?.box !== box || (speaker && active.speaker && speaker !== active.speaker)) {
+        emit();
+        if (active && active.box !== box) retired.add(active.box);
+        active = {id: ++nextId, box, speaker: '', text: ''};
+      }
+      const name = speaker || active.speaker;
+      if (name !== active.speaker) active.changedAt = now;
+      active.speaker = name;
+      const firstSeen = new Map(blocks.map(node => [node, active.firstSeen?.get(node) ?? now]));
+      // A brief split is not a boundary. Wait for the successor to stick around.
+      let i = 0;
+      while (i + 1 < blocks.length && now - firstSeen.get(blocks[i + 1]) >= settleMs) {
+        emit(blocks[i].textContent.trim());
+        written.add(blocks[i++]);
+        active = {id: ++nextId, box, speaker: name, text: ''};
+      }
+      active.firstSeen = firstSeen;
+      const text = blocks.slice(i).map(node => node.textContent.trim()).join(' ');
+      if (text !== active.text) Object.assign(active, {text, changedAt: now});
+      found = true;
+    }
+    if (!found && active) {
+      emit();
+      active = null;
+    }
+  }
+
+  let current = null;
+  const observer = new MutationObserver(() => scan(current));
+  function attach() {
+    const el = document.querySelector(captionSelector) ||
+               document.querySelector('div[jsname="YSxPC"], div[jsname="tgaKEf"]');
+    if (el === current) return;
+    observer.disconnect();
+    current = el;
+    if (el) observer.observe(el, {childList: true, subtree: true, characterData: true});
+    scan(el);
+  }
+
+  // Meet can replace the caption region when the language changes (#118049).
+  attach();
+  setInterval(attach, 1500);
+
+  window.__hermesMeetDrain = ({final, live}) => {
+    attach();
+    scan(current);
+    if (active && (final || live || performance.now() - active.changedAt >= settleMs)) emit();
+    return queue.splice(0);
+  };
+'''
+RECORD = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meeting_id, url=url, _seen=set(),  # seen "speaker|text"
+                             transcript_path=out_dir / "transcript.txt", status_path=out_dir / "status.json")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        self._flush()
+
+    def record_caption(self, speaker: str, text: str) -> None:
+        """Append a caption line unless this exact (speaker, text) was already seen."""
+        speaker, text = (speaker or "").strip() or "Unknown", (text or "").strip()
+        key = f"{speaker}|{text}"
+        if not text or key in self._seen:
+            return
+        self._seen.add(key)
+        self.transcript_lines += 1
+        self.last_caption_at = time.time()
+        ts = time.strftime("%H:%M:%S", time.localtime(self.last_caption_at))
+        with self.transcript_path.open("a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {speaker}: {text}\n")
+        self._flush()
+'''
+RECORD_BLOCK = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meeting_id, url=url,
+                             transcript_path=out_dir / "transcript.txt", status_path=out_dir / "status.json")
+        self._last_caption = self._last_offset = None
+        out_dir.mkdir(parents=True, exist_ok=True)
+        self._flush()
+
+    def record_caption(self, speaker: str, text: str, block_id: int | None = None) -> None:
+        """Write one line per DOM block; Meet can revise the last one after a pause."""
+        speaker = " ".join((speaker or "").split()) or "Unknown"
+        text = " ".join((text or "").split())
+        caption = (block_id, speaker, text)
+        if not text or caption == self._last_caption:
+            return
+        revise = block_id is not None and self._last_caption is not None and block_id == self._last_caption[0]
+        now = time.time()
+        ts = time.strftime("%H:%M:%S", time.localtime(now))
+        with self.transcript_path.open("r+b" if revise else "ab") as f:
+            if revise:
+                f.seek(self._last_offset)
+            self._last_offset = f.tell()
+            f.write(f"[{ts}] {speaker}: {text}\n".encode("utf-8"))
+            if revise:
+                f.truncate()
+        self._last_caption = caption
+        self.transcript_lines += not revise
+        self.last_caption_at = now
+        self._flush()
+
+    def drain_captions(self, page, *, final=False, live=False):
+        queued = page.evaluate("opts => window.__hermesMeetDrain?.(opts)", {"final": final, "live": live})
+        for entry in (e for e in (queued if isinstance(queued, list) else ()) if isinstance(e, dict)):
+            speaker = str(entry.get("speaker", ""))
+            self.record_caption(speaker, str(entry.get("text", "")), entry.get("id"))
+            yield speaker
+'''
 CAPTIONS = '''    if toggle is not None and _quiet(lambda: (toggle.click(timeout=3_000), True)):
         return False
     return None
@@ -162,7 +334,6 @@ LANGUAGE_CONFIG = '''    last_admission_check = last_captions_check = last_prese
 '''
 LOOP_CAPTIONS = '''                state.set(captions_on=captions, captions_enabled_attempted=True)
         try:
-            queued = page.evaluate("window.__hermesMeetDrain && window.__hermesMeetDrain()")
 '''
 LANGUAGE_ATTEMPTS = '''                state.set(captions_on=captions, captions_enabled_attempted=True)
         if state.in_call and state.captions_on and state.caption_language == "unknown" and now >= next_language_check:
@@ -178,7 +349,22 @@ LANGUAGE_ATTEMPTS = '''                state.set(captions_on=captions, captions_
             else:
                 state.set(caption_language="set", caption_language_error=None)
         try:
-            queued = page.evaluate("window.__hermesMeetDrain && window.__hermesMeetDrain()")
+'''
+DRAIN_LOOP = '''            queued = page.evaluate("window.__hermesMeetDrain && window.__hermesMeetDrain()")
+            for entry in (e for e in (queued if isinstance(queued, list) else ()) if isinstance(e, dict)):
+                speaker = str(entry.get("speaker", ""))
+                state.record_caption(speaker=speaker, text=str(entry.get("text", "")))
+'''
+DRAIN_BLOCKS = '''            for speaker in state.drain_captions(page, live=realtime):
+'''
+LEAVE = '''            _drain_loop(page, cfg, state, rt, stop_flag)
+            _quiet(page.evaluate, _LEAVE_CALL_JS)
+'''
+FLUSH_AND_LEAVE = '''            try:
+                _drain_loop(page, cfg, state, rt, stop_flag)
+            finally:
+                _quiet(lambda: list(state.drain_captions(page, final=True)))
+                _quiet(page.evaluate, _LEAVE_CALL_JS)
 '''
 
 JOIN = '''    deadline = time.time() + timeout
@@ -217,19 +403,25 @@ SIGNED_IN_JOIN = '''        # parataro: Slack joins also use the bot user's save
 def patch(path, replacements):
     source = text = path.read_text(encoding="utf-8")
     for before, after in replacements:
-        if text.count(after) == 1 and text.count(before) == 0:
+        variants = (before,) if isinstance(before, str) else before
+        matches = [v for v in variants for _ in range(text.count(v))]
+        if text.count(after) == 1 and not matches:
             continue
-        if text.count(before) != 1 or after in text:
+        if len(matches) != 1 or after in text:
             raise SystemExit(f"{path}: unexpected google-meet v0.4.0 source; review the patch")
-        text = text.replace(before, after)
+        text = text.replace(matches[0], after)
     return source, text
 
 
 def main(plugin):
     changes = {
         plugin / "__init__.py": ((REGISTER, ALLOW_EXTERNAL), (TOOLS, NOTES_ONLY)),
-        plugin / "meet_bot.py": ((STATUS, LANGUAGE_STATUS), (OBSERVE, REATTACH), (CAPTIONS, SELECT_LANGUAGE),
+        plugin / "meet_bot.py": ((STATUS, LANGUAGE_STATUS),
+                                 ((OBSERVER_START + OBSERVE + OBSERVER_END,
+                                   OBSERVER_START + REATTACH + OBSERVER_END), ROW_CAPTIONS),
+                                 (RECORD, RECORD_BLOCK), (CAPTIONS, SELECT_LANGUAGE),
                                  (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS),
+                                 (DRAIN_LOOP, DRAIN_BLOCKS), (LEAVE, FLUSH_AND_LEAVE),
                                  (JOIN, GUEST_JOIN), (CONTEXT, CURRENT_UA)),
         plugin / "tools.py": ((LOCAL_JOIN, SIGNED_IN_JOIN),),
     }
