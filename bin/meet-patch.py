@@ -127,7 +127,8 @@ def _set_caption_language(page, language: str) -> None:
                 page.locator("li:visible").filter(has=page.get_by_text("Settings", exact=True)))
             menu_item.first.click(timeout=1_500)
         if not picker.is_visible():
-            dialog.get_by_role("button", name="Captions", exact=True).first.click(timeout=1_500)
+            dialog.get_by_role("tab", name="Captions", exact=True).or_(  # current Meet: tab; older: button
+                dialog.get_by_role("button", name="Captions", exact=True)).first.click(timeout=1_500)
         picker.click(timeout=1_500)
         option = languages.get_by_role("option", name=language, exact=True).or_(
             languages.locator("li").filter(has_text=re.compile(rf"^\s*{re.escape(language)}\s*$")))
