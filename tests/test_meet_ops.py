@@ -1,5 +1,6 @@
 """Meet のセットアップと停止。Hermes も Slack もなしで動く。"""
 
+import json
 import os
 import runpy
 import shutil
@@ -7,8 +8,10 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bin/parataro"
 DEFINITIONS = SCRIPT.read_text().split('case "${1:-}" in', 1)[0]
@@ -25,7 +28,19 @@ UNPATCHED_TOOLS = '''    def _local():
         return pm.start(**common, session_id=_kw.get("session_id") or None)
 '''
 PATCH = runpy.run_path(str(SCRIPT.with_name("meet-patch.py")))
-UNPATCHED_BOT = '''_STATUS_FIELDS = (
+UNPATCHED_BOT = '''import os
+import re
+import sys
+''' + PATCH["BOT_IMPORTS"] + '''
+
+def _quiet(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except Exception:
+        return None
+
+
+_STATUS_FIELDS = (
     ("transcriptLines", "transcript_lines", 0),
     ("captionsOn", "captions_on", False),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
@@ -37,7 +52,11 @@ class _BotState:
         self.__dict__.update({attr: default for _, attr, default in _STATUS_FIELDS if attr})
 ''' + PATCH["RECORD"] + '''
     def _flush(self):
-        pass
+        self.status_path.write_text(json.dumps({key: getattr(self, attr) for key, attr, _ in _STATUS_FIELDS}))
+
+    def set(self, **kwargs):
+        self.__dict__.update(kwargs)
+        self._flush()
 
 
 _CAPTION_OBSERVER_JS = r"""
@@ -75,7 +94,7 @@ def _join(page, timeout):
         return
 
 
-def run_bot(pw, context_args):
+def run_bot(pw, context_args, page, state, cfg=None, rt=None, stop_flag=None):
     if True:
         if True:
             browser = pw.chromium.launch(
@@ -173,6 +192,15 @@ esac
         compile(patched, str(self.bot), "exec")
         self.assertEqual(patched.count(b"def _set_caption_language"), 1)
         self.assertIn(b'("captionLanguage", "caption_language", "unknown")', patched)
+        # Simulate an installation of the exact preceding transcript patch.
+        previous = (patched.decode().replace(PATCH["ROW_CAPTIONS"], PATCH["ROW_CAPTIONS_V1"])
+                    .replace(PATCH["ATOMIC_CAPTION_WRITE"], PATCH["IN_PLACE_CAPTION_WRITE"])
+                    .replace(PATCH["FLUSH_AND_LEAVE"], PATCH["FLUSH_AND_LEAVE_V1"])
+                    .replace(PATCH["TRANSCRIPT_STATUS"], PATCH["LANGUAGE_STATUS"])
+                    .replace(PATCH["TRANSCRIPT_IMPORTS"], PATCH["BOT_IMPORTS"]))
+        self.bot.write_text(previous, encoding="utf-8")
+        subprocess.run(cmd, env=self.env, check=True)
+        self.assertEqual(self.bot.read_bytes(), patched)
         snapshot = [(p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in (self.source, self.bot)]
         subprocess.run(cmd, env=self.env, check=True)
         self.assertEqual(snapshot, [(p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
@@ -180,7 +208,7 @@ esac
         self.assertFalse((self.home / "calls").exists())
 
     @unittest.skipUnless(shutil.which("node"), "Node.js needed to exercise the caption observer")
-    def test_observer_ignores_transient_splits_and_flushes_the_latest_text(self):
+    def test_observer_distinguishes_revisions_from_replaced_nodes(self):
         script = r'''
 const assert = require('node:assert/strict');
 let now = 0;
@@ -219,20 +247,38 @@ alice.childNodes.push(b); // Meet reuses even the text node of a temporary split
 a.textContent = '来週の会場は';
 assert.deepEqual(drain(4200), []);
 assert.deepEqual(drain(7200), [[1, 'Alice', '来週の会場は']]);
-root = region(alice, box('Bob', c));
+const bob = box('Bob', c);
+root = region(alice, bob);
 assert.deepEqual(drain(7300), [[2, 'Alice', '田中']]);
 c.textContent = 'はい、確認します';
 assert.deepEqual(drain(7400, true), [[3, 'Bob', 'はい、確認します']]);
 assert.deepEqual(drain(7500, true), []);
+bob.childNodes[0] = {textContent: 'では次へ'};
+assert.deepEqual(drain(7600), []);
+bob.childNodes[0] = {textContent: '続けます'};
+assert.deepEqual(drain(7700, true), [[4, 'Bob', 'では次へ'], [5, 'Bob', '続けます']]);
+const legacy = box('Carol', {textContent: '終わり'});
+legacy.matches = () => false;
+Object.defineProperty(legacy, 'textContent', {get: () => legacy.childNodes[0].textContent});
+root = region(legacy);
+assert.deepEqual(drain(7800, true), [[6, 'Carol', '終わり']]);
+legacy.childNodes[0] = {textContent: 'ありがとう'};
+assert.deepEqual(drain(7900, true), [[7, 'Carol', 'ありがとう']]);
 '''
         subprocess.run(["node", "-"], input=script, text=True, check=True)
 
-    def test_caption_block_revisions_and_final_drain(self):
-        self.bot.parent.mkdir(parents=True)
+    def _load_patched_bot(self):
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text(UNPATCHED, encoding="utf-8")
+        self.source.with_name("tools.py").write_text(UNPATCHED_TOOLS, encoding="utf-8")
         self.bot.write_text(UNPATCHED_BOT, encoding="utf-8")
-        _, patched = PATCH["patch"](self.bot, [(PATCH["RECORD"], PATCH["RECORD_BLOCK"])])
-        bot = {"Path": Path, "time": time}
-        exec(patched, bot)
+        PATCH["main"](self.bot.parent)
+        bot = {"json": json, "time": time, "_LEAVE_CALL_JS": "leave"}
+        exec(self.bot.read_text(encoding="utf-8"), bot)
+        return bot
+
+    def test_caption_block_revisions_and_final_drain(self):
+        bot = self._load_patched_bot()
         state = bot["_BotState"](self.home, "test", "")
         page = Mock()
         page.evaluate.return_value = [{"speaker": "", "text": "今日は哀愁", "id": 1}]
@@ -247,6 +293,36 @@ assert.deepEqual(drain(7500, true), []);
         lines = state.transcript_path.read_text().splitlines()
         self.assertEqual([line.split("] ", 1)[1] for line in lines], ["Alice: 来週", "Bob: はい", "Alice: 来週"])
         self.assertEqual(state.transcript_lines, 3)
+
+    def test_failed_final_revision_keeps_old_transcript_and_reports_error(self):
+        bot = self._load_patched_bot()
+        bot["_drain_loop"] = Mock()
+        state = bot["_BotState"](self.home, "test", "")
+        state.record_caption("Bob", "はい", 1)
+        state.record_caption("Alice", "今日は哀愁", 2)
+        original = state.transcript_path.read_bytes()
+        page = Mock()
+        page.evaluate.side_effect = [[{"speaker": "Alice", "text": "来週", "id": 2}], None]
+
+        def fail_replace(src, dst):
+            self.assertEqual(Path(src).parent, dst.parent)
+            self.assertEqual(dst.read_bytes(), original)
+            lines = Path(src).read_text(encoding="utf-8").splitlines()
+            self.assertEqual([line.split("] ", 1)[1] for line in lines], ["Bob: はい", "Alice: 来週"])
+            raise OSError("replace failed")
+
+        pw = Mock()
+        pw.chromium.launch.return_value.version = "124.0.0.0"
+        stderr = StringIO()
+        with patch("os.replace", side_effect=fail_replace) as replace, redirect_stderr(stderr):
+            bot["run_bot"](pw, {}, page, state)
+        replace.assert_called_once()
+        page.evaluate.assert_called_with("leave")
+        self.assertEqual(state.transcript_path.read_bytes(), original)
+        self.assertFalse(Path(replace.call_args.args[0]).exists())
+        error = json.loads(state.status_path.read_text())["transcriptError"]
+        self.assertIn("OSError: replace failed", error)
+        self.assertIn(error, stderr.getvalue())
 
     def test_stop_leaves_a_meeting_and_is_idempotent(self):
         active = self.home / "workspace/meetings/.active.json"

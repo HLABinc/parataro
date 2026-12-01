@@ -39,6 +39,8 @@ NOTES_ONLY = '''    from functools import partial
                           handler=partial(local_notes_only, name, handler),
                           check_fn=check_meet_requirements, emoji=emoji)
 '''
+BOT_IMPORTS = 'from pathlib import Path\nfrom types import SimpleNamespace\n'
+TRANSCRIPT_IMPORTS = BOT_IMPORTS.replace('from types', 'from tempfile import NamedTemporaryFile\nfrom types')
 STATUS = '''    ("captionsOn", "captions_on", False),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
 '''
@@ -47,6 +49,8 @@ LANGUAGE_STATUS = '''    ("captionsOn", "captions_on", False),
     ("captionLanguageError", "caption_language_error", None),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
 '''
+TRANSCRIPT_STATUS = LANGUAGE_STATUS.replace(
+    '    ("lobbyWaiting"', '    ("transcriptError", "transcript_error", None),\n    ("lobbyWaiting"')
 OBSERVE = '''  function attach() {
     const el = document.querySelector(captionSelector);
     if (!el) return false;
@@ -116,7 +120,8 @@ OBSERVER_END = '''
     return out;
   };
 '''
-ROW_CAPTIONS = r'''  const captionSelector = '[role="region"][aria-label*="aption" i]';
+# Keep exact v1 source as a migration input for installed copies.
+ROW_CAPTIONS_V1 = r'''  const captionSelector = '[role="region"][aria-label*="aption" i]';
   const textSelector = '.VbkSUe, div.bh44bd, span[jsname="tgaKEf"], div.iTTPOb';
   const rowSelector = '.nMcdL, div[jsname="dsyhDe"], div.CNusmb, div.TBMuR';
   const nameSelector = '.KcIKyf, .zs7s8d, span[jsname="YSxPC"]';
@@ -195,6 +200,16 @@ ROW_CAPTIONS = r'''  const captionSelector = '[role="region"][aria-label*="aptio
     return queue.splice(0);
   };
 '''
+ROW_CAPTIONS = (ROW_CAPTIONS_V1
+    .replace("      const blocks = Array.from(box.matches('.VbkSUe') ? box.childNodes : [box])\n"
+             "        .filter(node => !written.has(node) && node.textContent.trim());",
+             "      const split = box.matches('.VbkSUe');\n"
+             "      const blocks = Array.from(box.childNodes).filter(node => !written.has(node) && node.textContent.trim());")
+    .replace("if (active?.box !== box || (speaker", "if (active?.box !== box || active.node !== blocks[0] ||\n          (speaker")
+    .replace("while (i + 1", "while (split && i + 1")
+    .replace("      active.firstSeen = firstSeen;\n      const text = blocks.slice(i).map(node => node.textContent.trim()).join(' ');",
+             "      active.node = blocks[i];\n      active.firstSeen = firstSeen;\n"
+             "      const text = split ? blocks.slice(i).map(node => node.textContent.trim()).join(' ') : box.textContent.trim();"))
 RECORD = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meeting_id, url=url, _seen=set(),  # seen "speaker|text"
                              transcript_path=out_dir / "transcript.txt", status_path=out_dir / "status.json")
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -214,6 +229,36 @@ RECORD = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meeting_id
             f.write(f"[{ts}] {speaker}: {text}\n")
         self._flush()
 '''
+IN_PLACE_CAPTION_WRITE = r'''        with self.transcript_path.open("r+b" if revise else "ab") as f:
+            if revise:
+                f.seek(self._last_offset)
+            self._last_offset = f.tell()
+            f.write(f"[{ts}] {speaker}: {text}\n".encode("utf-8"))
+            if revise:
+                f.truncate()
+'''
+ATOMIC_CAPTION_WRITE = r'''        line = f"[{ts}] {speaker}: {text}\n".encode("utf-8")
+        if revise:
+            tmp = None
+            try:
+                with self.transcript_path.open("rb") as previous, NamedTemporaryFile(
+                    dir=self.transcript_path.parent, delete=False,
+                ) as f:
+                    tmp = f.name
+                    f.write(previous.read(self._last_offset))
+                    f.write(line)
+                    os.chmod(tmp, os.fstat(previous.fileno()).st_mode & 0o777)
+                os.replace(tmp, self.transcript_path)
+            except BaseException:
+                if tmp is not None:
+                    _quiet(os.unlink, tmp)
+                raise
+        else:
+            with self.transcript_path.open("ab") as f:
+                offset = f.tell()
+                f.write(line)
+            self._last_offset = offset
+'''
 RECORD_BLOCK = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meeting_id, url=url,
                              transcript_path=out_dir / "transcript.txt", status_path=out_dir / "status.json")
         self._last_caption = self._last_offset = None
@@ -230,14 +275,7 @@ RECORD_BLOCK = r'''        self.__dict__.update(out_dir=out_dir, meeting_id=meet
         revise = block_id is not None and self._last_caption is not None and block_id == self._last_caption[0]
         now = time.time()
         ts = time.strftime("%H:%M:%S", time.localtime(now))
-        with self.transcript_path.open("r+b" if revise else "ab") as f:
-            if revise:
-                f.seek(self._last_offset)
-            self._last_offset = f.tell()
-            f.write(f"[{ts}] {speaker}: {text}\n".encode("utf-8"))
-            if revise:
-                f.truncate()
-        self._last_caption = caption
+''' + ATOMIC_CAPTION_WRITE + '''        self._last_caption = caption
         self.transcript_lines += not revise
         self.last_caption_at = now
         self._flush()
@@ -360,12 +398,19 @@ DRAIN_BLOCKS = '''            for speaker in state.drain_captions(page, live=rea
 LEAVE = '''            _drain_loop(page, cfg, state, rt, stop_flag)
             _quiet(page.evaluate, _LEAVE_CALL_JS)
 '''
-FLUSH_AND_LEAVE = '''            try:
+FLUSH_AND_LEAVE_V1 = '''            try:
                 _drain_loop(page, cfg, state, rt, stop_flag)
             finally:
                 _quiet(lambda: list(state.drain_captions(page, final=True)))
                 _quiet(page.evaluate, _LEAVE_CALL_JS)
 '''
+FLUSH_AND_LEAVE = FLUSH_AND_LEAVE_V1.replace('                _quiet(lambda: list(state.drain_captions(page, final=True)))\n', '''                try:
+                    list(state.drain_captions(page, final=True))
+                except Exception as exc:
+                    message = f"final caption drain failed: {type(exc).__name__}: {exc}"
+                    _quiet(state.set, transcript_error=message)
+                    _quiet(print, f"google_meet bot: {message}", file=sys.stderr)
+''')
 
 JOIN = '''    deadline = time.time() + timeout
     while True:
@@ -416,12 +461,14 @@ def patch(path, replacements):
 def main(plugin):
     changes = {
         plugin / "__init__.py": ((REGISTER, ALLOW_EXTERNAL), (TOOLS, NOTES_ONLY)),
-        plugin / "meet_bot.py": ((STATUS, LANGUAGE_STATUS),
+        plugin / "meet_bot.py": ((BOT_IMPORTS, TRANSCRIPT_IMPORTS),
+                                 ((STATUS, LANGUAGE_STATUS), TRANSCRIPT_STATUS),
                                  ((OBSERVER_START + OBSERVE + OBSERVER_END,
-                                   OBSERVER_START + REATTACH + OBSERVER_END), ROW_CAPTIONS),
-                                 (RECORD, RECORD_BLOCK), (CAPTIONS, SELECT_LANGUAGE),
+                                   OBSERVER_START + REATTACH + OBSERVER_END, ROW_CAPTIONS_V1), ROW_CAPTIONS),
+                                 ((RECORD, RECORD_BLOCK.replace(ATOMIC_CAPTION_WRITE, IN_PLACE_CAPTION_WRITE)), RECORD_BLOCK),
+                                 (CAPTIONS, SELECT_LANGUAGE),
                                  (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS),
-                                 (DRAIN_LOOP, DRAIN_BLOCKS), (LEAVE, FLUSH_AND_LEAVE),
+                                 (DRAIN_LOOP, DRAIN_BLOCKS), ((LEAVE, FLUSH_AND_LEAVE_V1), FLUSH_AND_LEAVE),
                                  (JOIN, GUEST_JOIN), (CONTEXT, CURRENT_UA)),
         plugin / "tools.py": ((LOCAL_JOIN, SIGNED_IN_JOIN),),
     }
