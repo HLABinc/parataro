@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bin/parataro"
@@ -44,6 +45,7 @@ _STATUS_FIELDS = (
     ("transcriptLines", "transcript_lines", 0),
     ("captionsOn", "captions_on", False),
     ("lobbyWaiting", "lobby_waiting", False), ("joinAttemptedAt", "join_attempted_at", None),
+    ("error", "error", None), ("exited", "exited", False),
 )
 
 
@@ -87,11 +89,14 @@ def _enable_captions(page):
     return None
 
 
-def _join(page, timeout):
+def _join(page, cfg, state, timeout=30.0, *, keep_mic=False):
     deadline = time.time() + timeout
     while True:
         name_box = _visible(page.locator('input[aria-label*="name" i]'))
-        return
+        if name_box is not None:
+            _quiet(name_box.fill, cfg.guest_name, timeout=2_000)
+        for label in ("Join now", "Ask to join"):
+            raise AssertionError("unexpected ordinary join path")
 
 
 def run_bot(pw, context_args, page, state, cfg=None, rt=None, stop_flag=None):
@@ -100,6 +105,8 @@ def run_bot(pw, context_args, page, state, cfg=None, rt=None, stop_flag=None):
             browser = pw.chromium.launch(
             )
             context = browser.new_context(**context_args)
+''' + PATCH["RUN_JOIN"] + '''            except Exception:
+                raise
 ''' + PATCH["LEAVE"] + '''
 
 def _drain_loop(page, state):
@@ -197,7 +204,9 @@ esac
                     .replace(PATCH["ATOMIC_CAPTION_WRITE"], PATCH["IN_PLACE_CAPTION_WRITE"])
                     .replace(PATCH["FLUSH_AND_LEAVE"], PATCH["FLUSH_AND_LEAVE_V1"])
                     .replace(PATCH["TRANSCRIPT_STATUS"], PATCH["LANGUAGE_STATUS"])
-                    .replace(PATCH["TRANSCRIPT_IMPORTS"], PATCH["BOT_IMPORTS"]))
+                    .replace(PATCH["TRANSCRIPT_IMPORTS"], PATCH["BOT_IMPORTS"])
+                    .replace(PATCH["JOIN_HERE_TOO"], PATCH["JOIN_BUTTONS"])
+                    .replace(PATCH["REPORT_JOIN_ERROR"], PATCH["RUN_JOIN"]))
         self.bot.write_text(previous, encoding="utf-8")
         subprocess.run(cmd, env=self.env, check=True)
         self.assertEqual(self.bot.read_bytes(), patched)
@@ -277,6 +286,59 @@ assert.deepEqual(drain(7900, true), [[7, 'Carol', 'ありがとう']]);
         exec(self.bot.read_text(encoding="utf-8"), bot)
         return bot
 
+    def test_already_in_call_uses_join_here_too_or_exits_without_switching(self):
+        bot = self._load_patched_bot()
+        cfg = SimpleNamespace(guest_name="Bot")
+        for scenario in ("callout", "late callout", "option missing"):
+            with self.subTest(scenario=scenario):
+                state = bot["_BotState"](self.home, "test", "")
+                page, clicks = Mock(), []
+                dialog, switch, got_it, menu, join = (Mock() for _ in range(5))
+                controls = {("dialog", "Switch the call here"): dialog,
+                            ("button", "Switch here"): switch,
+                            ("button", "Other ways to join"): menu,
+                            ("button", "Join here too"): join}
+                page.get_by_role.side_effect = lambda role, name, exact: controls.get((role, name)) if exact else None
+                dialog.get_by_role.return_value = got_it
+                got_it.click.side_effect = lambda **_: clicks.append("Got it")
+                menu.click.side_effect = lambda **_: clicks.append("Other ways to join")
+
+                def visible(control):
+                    if control is dialog and ("Got it" in clicks or (scenario == "late callout" and not clicks)):
+                        return None
+                    if control is join and ("Other ways to join" not in clicks or scenario == "option missing"):
+                        return None
+                    return control
+
+                def join_click(**_):
+                    if visible(dialog) or not visible(join):
+                        raise TimeoutError("button blocked or missing")
+                    clicks.append("Join here too")
+
+                join.click.side_effect = join_click
+                page.locator.return_value = None
+                bot.update(_visible=visible, _mute_local_av=Mock(), _drain_loop=Mock(), _teardown_realtime=Mock())
+                pw = Mock()
+                pw.chromium.launch.return_value.version = "124.0.0.0"
+                with redirect_stderr(StringIO()) as stderr:
+                    result = bot["run_bot"](pw, {}, page, state, cfg, {"enabled": False})
+                dialog.get_by_role.assert_called_once_with("button", name="Got it", exact=True)
+                switch.click.assert_not_called()
+                bot["_mute_local_av"].assert_called_with(page, keep_mic=False)
+                if scenario == "option missing":
+                    self.assertEqual(result, 1)
+                    status = json.loads(state.status_path.read_text())
+                    self.assertTrue(status["exited"])
+                    self.assertIn("could not use 'Join here too'", status["error"])
+                    self.assertIn(status["error"], stderr.getvalue())
+                    bot["_drain_loop"].assert_not_called()
+                else:
+                    expected = ["Got it", "Other ways to join"]
+                    if scenario == "late callout":
+                        expected.reverse()
+                    self.assertEqual(clicks, [*expected, "Join here too"])
+                    bot["_drain_loop"].assert_called_once()
+
     def test_caption_block_revisions_and_final_drain(self):
         bot = self._load_patched_bot()
         state = bot["_BotState"](self.home, "test", "")
@@ -296,13 +358,13 @@ assert.deepEqual(drain(7900, true), [[7, 'Carol', 'ありがとう']]);
 
     def test_failed_final_revision_keeps_old_transcript_and_reports_error(self):
         bot = self._load_patched_bot()
-        bot["_drain_loop"] = Mock()
+        bot.update(_join=Mock(), _drain_loop=Mock())
         state = bot["_BotState"](self.home, "test", "")
         state.record_caption("Bob", "はい", 1)
         state.record_caption("Alice", "今日は哀愁", 2)
         original = state.transcript_path.read_bytes()
         page = Mock()
-        page.evaluate.side_effect = [[{"speaker": "Alice", "text": "来週", "id": 2}], None]
+        page.evaluate.side_effect = [None, [{"speaker": "Alice", "text": "来週", "id": 2}], None]
 
         def fail_replace(src, dst):
             self.assertEqual(Path(src).parent, dst.parent)
@@ -315,7 +377,7 @@ assert.deepEqual(drain(7900, true), [[7, 'Carol', 'ありがとう']]);
         pw.chromium.launch.return_value.version = "124.0.0.0"
         stderr = StringIO()
         with patch("os.replace", side_effect=fail_replace) as replace, redirect_stderr(stderr):
-            bot["run_bot"](pw, {}, page, state)
+            bot["run_bot"](pw, {}, page, state, rt={"enabled": False})
         replace.assert_called_once()
         page.evaluate.assert_called_with("leave")
         self.assertEqual(state.transcript_path.read_bytes(), original)

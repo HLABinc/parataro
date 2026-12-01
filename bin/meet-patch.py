@@ -424,6 +424,45 @@ GUEST_JOIN = '''    deadline = time.time() + timeout
             _quiet(lambda: guest.click(timeout=3_000))
         name_box = _visible(page.locator('input[aria-label*="name" i]'))
 '''
+JOIN_BUTTONS = '''        if name_box is not None:
+            _quiet(name_box.fill, cfg.guest_name, timeout=2_000)
+        for label in ("Join now", "Ask to join"):
+'''
+JOIN_HERE_TOO = JOIN_BUTTONS.replace('        for label', '''        switch_dialog = page.get_by_role("dialog", name="Switch the call here", exact=True)
+        if (_visible(switch_dialog) is not None
+                or _visible(page.get_by_role("button", name="Switch here", exact=True)) is not None):
+            for attempt in range(2):
+                try:
+                    if _visible(switch_dialog) is not None:
+                        switch_dialog.get_by_role("button", name="Got it", exact=True).click(timeout=3_000)
+                    _mute_local_av(page, keep_mic=keep_mic)
+                    join = page.get_by_role("button", name="Join here too", exact=True)
+                    if _visible(join) is None:
+                        page.get_by_role("button", name="Other ways to join", exact=True).click(timeout=3_000)
+                    # Switching would disconnect the other client using this account.
+                    join.click(timeout=3_000)
+                except Exception as exc:
+                    # The callout can appear after the menu opens and block the click.
+                    if attempt == 0 and _visible(switch_dialog) is not None:
+                        continue
+                    raise RuntimeError("account already in call: could not use 'Join here too'") from exc
+                print("google_meet bot: clicked 'Join here too'", file=sys.stderr)
+                return
+        for label''')
+RUN_JOIN = '''            _join(page, cfg, state, keep_mic=rt["enabled"])
+            try:
+                page.evaluate(_CAPTION_OBSERVER_JS)
+'''
+REPORT_JOIN_ERROR = '''            try:
+                _join(page, cfg, state, keep_mic=rt["enabled"])
+            except RuntimeError as exc:
+                state.set(error=str(exc), exited=True)
+                print(f"google_meet bot: {exc}", file=sys.stderr)
+                _teardown_realtime(rt)
+                return 1
+            try:
+                page.evaluate(_CAPTION_OBSERVER_JS)
+'''
 CONTEXT = '''            )
             context = browser.new_context(**context_args)
 '''
@@ -469,7 +508,8 @@ def main(plugin):
                                  (CAPTIONS, SELECT_LANGUAGE),
                                  (LOOP_START, LANGUAGE_CONFIG), (LOOP_CAPTIONS, LANGUAGE_ATTEMPTS),
                                  (DRAIN_LOOP, DRAIN_BLOCKS), ((LEAVE, FLUSH_AND_LEAVE_V1), FLUSH_AND_LEAVE),
-                                 (JOIN, GUEST_JOIN), (CONTEXT, CURRENT_UA)),
+                                 (JOIN, GUEST_JOIN), (JOIN_BUTTONS, JOIN_HERE_TOO),
+                                 (RUN_JOIN, REPORT_JOIN_ERROR), (CONTEXT, CURRENT_UA)),
         plugin / "tools.py": ((LOCAL_JOIN, SIGNED_IN_JOIN),),
     }
     checked = {path: patch(path, replacements) for path, replacements in changes.items()}
