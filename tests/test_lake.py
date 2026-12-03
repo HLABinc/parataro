@@ -1,5 +1,6 @@
 """Slack permalink context without a running gateway or live credentials."""
 
+import re
 import threading
 import time
 import unittest
@@ -54,7 +55,6 @@ class Permalinks(unittest.TestCase):
         replies.side_effect = slack.SlackError("conversations.replies", "not_in_channel")
         search = client.return_value.search
         search.side_effect = [
-            TimeoutError(),  # A stale root hint must not stop the exact lookup.
             page(record(LINKED, "original")),
             page(record(LINKED, "edited\ntext", edited=True),
                  record("1796270745.000001", "wrong thread", root="1790000000.000001"),
@@ -72,8 +72,41 @@ class Permalinks(unittest.TestCase):
         self.assertNotIn("wrong", body)
         self.assertNotIn("original", body)
         self.assertNotIn("older", body)
-        self.assertEqual([call.args[2] for call in search.call_args_list], [None, None, None, "more", None])
-        self.assertIn(r"1794178409\.925219", search.call_args_list[2].args[0])
+        self.assertEqual([call.args[1:] for call in search.call_args_list],
+                         [(LINKED, None), (ROOT, None), (ROOT, "more"), (ROOT, None)])
+        self.assertEqual(search.call_args_list[0].args[0], rf"(?m)^{re.escape(LINKED)}" + lake._TAIL)
+
+    @patch.object(lake, "_lake_allowed", return_value=True)
+    @patch.object(slack, "is_member", return_value=False)
+    @patch.object(lake, "_Lake")
+    def test_lake_thread_timeout_keeps_linked_message(self, client, _member, _allowed):
+        search = client.return_value.search
+        search.side_effect = [page(record(LINKED, "linked only")), TimeoutError()]
+        [(_, body)] = lake.linked_context(f"{URL}?thread_ts={ROOT}", "U0REQ")
+        self.assertIn("取得元: Lake（一部のみ）", body)
+        self.assertIn(f"[リンク先] {LINKED} U012345: linked only", body)
+        self.assertEqual([call.args[1] for call in search.call_args_list], [LINKED, ROOT])
+
+    @patch.object(lake, "_lake_allowed", return_value=True)
+    @patch.object(slack, "is_member", return_value=False)
+    @patch.object(lake, "_Lake")
+    def test_turn_deadline_keeps_linked_message_while_lake_worker_is_stuck(self, client, _member, _allowed):
+        release = threading.Event()
+
+        def search(_pattern, ts, _cursor):
+            if ts == LINKED:
+                return page(record(LINKED, "linked only"))
+            release.wait(2)
+            return page(record(ROOT, "parent", root=None))
+
+        client.return_value.search.side_effect = search
+        with patch.object(lake, "_TIMEOUT", 0.1):
+            try:
+                [(_, body)] = lake.linked_context(f"{URL}?thread_ts={ROOT}", "U0REQ")
+                self.assertIn("取得元: Lake（一部のみ）", body)
+                self.assertIn(f"[リンク先] {LINKED} U012345: linked only", body)
+            finally:
+                release.set()
 
     @patch.object(slack, "is_member", return_value=True)
     @patch.object(lake, "_Lake")
