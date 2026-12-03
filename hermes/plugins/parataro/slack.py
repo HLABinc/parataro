@@ -16,7 +16,7 @@ class SlackError(RuntimeError):
         self.method, self.error = method, error
 
 
-def call(method: str, *, form: bool = False, **params) -> dict:
+def call(method: str, *, form: bool = False, timeout: float = 20, retries: int = 2, **params) -> dict:
     token = os.environ.get("SLACK_BOT_TOKEN", "")
     if not token:
         raise SlackError(method, "no_token")
@@ -27,20 +27,20 @@ def call(method: str, *, form: bool = False, **params) -> dict:
     else:
         data = json.dumps(params).encode()
         ctype = "application/json; charset=utf-8"
-    for attempt in range(3):
+    for attempt in range(retries + 1):
         req = urllib.request.Request(f"https://slack.com/api/{method}", data=data, method="POST",
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": ctype})
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 body = json.loads(resp.read())
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < 2:
+            if e.code == 429 and attempt < retries:
                 time.sleep(int(e.headers.get("Retry-After", "2")))
                 continue
             raise SlackError(method, f"http_{e.code}") from None
         if body.get("ok"):
             return body
-        if body.get("error") == "ratelimited" and attempt < 2:
+        if body.get("error") == "ratelimited" and attempt < retries:
             time.sleep(2)
             continue
         raise SlackError(method, str(body.get("error")))
@@ -72,15 +72,22 @@ def user_email(user: str) -> str | None:
     return profile.get("email")
 
 
-def is_member(channel: str, user: str) -> bool:
+def is_member(channel: str, user: str, *, deadline: float | None = None) -> bool:
     cursor = None
     while True:
-        r = call("conversations.members", form=True, channel=channel, limit=500, cursor=cursor)
+        options = {}
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Slack membership lookup deadline")
+            options = {"timeout": min(2, remaining), "retries": 0}
+        r = call("conversations.members", form=True, channel=channel, limit=200, cursor=cursor, **options)
         if user in r.get("members", []):
             return True
-        cursor = (r.get("response_metadata") or {}).get("next_cursor")
-        if not cursor:
+        next_cursor = (r.get("response_metadata") or {}).get("next_cursor")
+        if not next_cursor or next_cursor == cursor:
             return False
+        cursor = next_cursor
 
 
 def members(channel: str) -> list[str]:
@@ -109,7 +116,13 @@ def history_since(channel: str, oldest: str, limit: int = 100) -> list[dict]:
 
 
 def replies(channel: str, ts: str, limit: int = 100) -> list[dict]:
-    return call("conversations.replies", form=True, channel=channel, ts=ts, limit=limit).get("messages", [])
+    return replies_page(channel, ts, limit).get("messages", [])
+
+
+def replies_page(channel: str, ts: str, limit: int = 100, *, cursor=None,
+                 timeout: float = 20, retries: int = 2) -> dict:
+    return call("conversations.replies", form=True, channel=channel, ts=ts, limit=limit, cursor=cursor,
+                timeout=timeout, retries=retries)
 
 
 def canvas_content(canvas_id: str) -> str:

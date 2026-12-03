@@ -22,7 +22,7 @@ from pathlib import Path
 from . import context as C
 from . import files as F
 from . import settings as ST
-from . import slack
+from . import lake, slack
 from .store import Store, iso
 
 log = logging.getLogger("parataro")
@@ -272,6 +272,12 @@ class Plugin:
         run.settings = ST.effective(personal_text, space_text)
         facts["settings"] = run.settings
         blocks.insert(0, _fence("facts", json.dumps(facts, ensure_ascii=False, indent=1)))
+        if trigger == "message":
+            try:
+                blocks.extend(_fence(title, body) for title, body in lake.linked_context(user_message, ctx.requester))
+            except Exception:
+                log.exception("parataro: could not prepare linked Slack context")
+                blocks.append(_fence("linked Slack thread", lake.UNREAD))
 
         self.store.start_run(run.run_id, trigger, ctx.to_dict(),
                              [{"id": r["id"], "role": r["role"], "updated": r["updated"]} for r in records])
