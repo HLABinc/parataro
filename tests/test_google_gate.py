@@ -54,6 +54,15 @@ class GoogleGate(unittest.TestCase):
         self.settings["full_delete"] = "禁止"
         self.assertEqual(self.gate()["action"], "block")
 
+    def test_room_addresses_are_masked_as_internal_before_jev(self):
+        room = "c_18876869uvj1mj2uhlb6ni039r8084g8d0mmoob25phmu@resource.calendar.google.com"
+        self.args = {"command": f'attendees: [{{"email": "{room}"}}, {{"email": "a@gmail.com"}}]'}
+        self.gate()
+        sent = json.dumps(self.check.call_args.args[1])
+        self.assertNotIn("resource.calendar.google.com", sent)
+        self.assertIn("room@hlab.college", sent)
+        self.assertIn("a@gmail.com", sent)
+
     def test_forbidden_share_cannot_hide_behind_delete_approval(self):
         self.check.return_value = (0.99, 0.99)
         self.settings["external_share"] = "禁止"

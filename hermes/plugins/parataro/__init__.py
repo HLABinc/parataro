@@ -697,6 +697,10 @@ class Plugin:
         run = self._run_for(session_id)
         return _ok({"noted": self.store.note(run.run_id, (args.get("text") or "")[:2000])})
 
+    def tool_user_email(self, args, session_id=None, **_):
+        email = slack.user_email(str(args.get("user_id") or ""))
+        return _ok({"email": email}) if email else _err("メールアドレスを取得できませんでした")
+
     def tool_my_records(self, args, session_id=None, **_):
         """本人の分(依頼者か宛先だった実行)だけを返す(原則6)。"""
         run = self._run_for(session_id)
@@ -760,6 +764,9 @@ def _shared_canvases() -> set[str]:
     return {c.strip() for c in os.environ.get("PARATARO_SHARED_CANVASES", "").split(",") if c.strip()}
 
 
+_ROOM_ADDRESS = re.compile(r"[A-Za-z0-9_.+-]+@resource\.calendar\.google\.com")
+
+
 def _internal_domains() -> set[str]:
     raw = os.environ.get("PARATARO_INTERNAL_DOMAINS", "hlab.college")
     return {d.strip().lower() for d in raw.split(",") if d.strip()}
@@ -776,7 +783,9 @@ def _needs_google_gate(tool_name, args, settings: dict | None = None) -> dict | 
     try:
         args_text = json.dumps(args, ensure_ascii=False, sort_keys=True, allow_nan=False)
         digest = hashlib.sha256(args_text.encode()).hexdigest()[:12]
-        share, delete = jev.check(tool_name, args, _internal_domains(), ST.allowlist(st))
+        # 館内の部屋(会議室リソース)は Google 側のアドレスなので Jev が組織外と誤判定する。内部扱いに置き換えて聞く。
+        masked = json.loads(_ROOM_ADDRESS.sub(f"room@{min(_internal_domains())}", args_text))
+        share, delete = jev.check(tool_name, masked, _internal_domains(), ST.allowlist(st))
     except Exception:
         # エラー本文には送信した引数や認証情報が含まれ得るので記録しない。
         log.warning("parataro: Jev Google approval check failed")
@@ -932,6 +941,8 @@ def register(ctx):
         ("parataro_timer_cancel", p.tool_timer_cancel, "予約したタイマーを取り消す。", {"timer_id": S}, ["timer_id"]),
         ("parataro_timer_list", p.tool_timer_list, "この場と依頼者の予約中のタイマーを見る。", {}),
         ("parataro_note", p.tool_note, "この実行の記録に読み取り(リアクションの意味など)を書き足す。", {"text": S}, ["text"]),
+        ("parataro_user_email", p.tool_user_email,
+         "Slack ユーザー ID(U…)からその人のメールアドレスを引く(カレンダー招待用)。", {"user_id": S}, ["user_id"]),
         ("parataro_my_records", p.tool_my_records, "依頼者本人が関わった実行の記録と、Bot の投稿に付いた反応を返す。",
          {"limit": {"type": "integer"}}),
     ]

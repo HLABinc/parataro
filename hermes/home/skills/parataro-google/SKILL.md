@@ -62,7 +62,7 @@ gws sheets spreadsheets values append --params '{"spreadsheetId": "<ID>", "range
 gws calendar events insert --params '{"calendarId": "primary", "sendUpdates": "all"}' --json '{"summary": "定例", "start": {"dateTime": "2026-05-17T19:00:00+09:00"}, "end": {"dateTime": "2026-05-17T20:00:00+09:00"}, "attendees": [{"email": "taro@hlab.college"}]}'
 ```
 
-依頼者本人のアドレスは `facts.requester_email` にある(null なら本人に聞く)。`sendUpdates: "all"` で参加者に Google から招待メールが届く。実行前に依頼者に「Google から招待メールが行きます」と伝える。`calendarId` は `primary` か共有カレンダーの ID。
+依頼者本人のアドレスは `facts.requester_email` にある。ほかの人(スレッドに出てくる `<@U…>` など)のアドレスは `parataro_user_email` で Slack ID から引く。引けなかったときだけ本人に聞く。館内の部屋を参加者に入れても組織外への招待にはならない。`sendUpdates: "all"` で参加者に Google から招待メールが届く。実行前に依頼者に「Google から招待メールが行きます」と伝える。`calendarId` は `primary` か共有カレンダーの ID。
 
 ### 館内の部屋(会議室リソース)
 
