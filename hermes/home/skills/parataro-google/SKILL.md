@@ -98,11 +98,6 @@ gws calendar freebusy query --json '{"timeMin": "2026-12-03T21:00:00+09:00", "ti
 | 5F テラス (15) | c_18871a195bh6kht5giq755qgb84ua |
 | (物品) プロジェクター | c_1887bv9bcg7v8ho2mvj1squdgbotc4g8d0mmoob25phmu |
 | (物品) スクリーン(可動式) | c_188aa49ggco8aj21i5bf8koo5475s4g8d0mmoob25phmu |
-| 2F オフィス (20)【HLAB スタッフのみ】 | c_18876869uvj1mj2uhlb6ni039r8084g8d0mmoob25phmu |
-| 1F 個室 122 (2)【HLAB スタッフのみ】 | c_1884tjefc6toeg7on37thkf1fqvdc |
-| (物品) HLAB プロジェクター【スタッフ・運営委員のみ】 | c_188ftihvde6uujfggtq040ogg0v2g |
-
-【スタッフのみ】の部屋・物品は、依頼者がスタッフ(運営委員)だと分かるときだけ予約する。空きを聞かれたときは、特に指定がなければ【スタッフのみ】以外を答える。
 
 ## 共有・削除と承認
 
