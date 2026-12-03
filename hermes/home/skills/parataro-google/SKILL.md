@@ -1,6 +1,6 @@
 ---
 name: parataro-google
-description: Google Workspace の操作(Drive、Docs、Sheets、Calendar)。文書の作成、議事録の追記、表の集計、予定の登録、ファイルの整理を頼まれたときに使う。
+description: Google Workspace の操作(Drive、Docs、Sheets、Calendar)。文書の作成、議事録の追記、表の集計、予定の登録、館内の部屋(会議室)の空き確認と予約、ファイルの整理を頼まれたときに使う。
 ---
 
 # Google Workspace の操作
@@ -63,6 +63,46 @@ gws calendar events insert --params '{"calendarId": "primary", "sendUpdates": "a
 ```
 
 依頼者本人のアドレスは `facts.requester_email` にある(null なら本人に聞く)。`sendUpdates: "all"` で参加者に Google から招待メールが届く。実行前に依頼者に「Google から招待メールが行きます」と伝える。`calendarId` は `primary` か共有カレンダーの ID。
+
+### 館内の部屋(会議室リソース)
+
+あなたのカレンダー一覧(calendarList)には部屋が出てこないが、**下の ID を直接指定すれば空き確認も予約もできる**。「部屋の空きは見られない」と答えない。
+
+空き確認(busy が空なら空いている。最大 50 件まで一度に聞ける):
+
+```bash
+gws calendar freebusy query --json '{"timeMin": "2026-12-03T21:00:00+09:00", "timeMax": "2026-12-04T00:00:00+09:00", "timeZone": "Asia/Tokyo", "items": [{"id": "c_188ff36fdba1ug89k6vadh690dgvg@resource.calendar.google.com"}, {"id": "c_1880r30iopb0ejhhj9u47ivk1ktj4@resource.calendar.google.com"}]}'
+```
+
+誰の何の予約かを知りたいときは `gws calendar events list --params '{"calendarId": "<部屋ID>", "timeMin": ..., "timeMax": ..., "singleEvents": true}'`。
+
+予約は、予定の `attendees` に部屋を `{"email": "<部屋ID>", "resource": true}` で加える(新規は `events insert`、既存の予定は `events patch`)。部屋は自動で承諾し、`responseStatus` が `declined` なら先約がある。`location` に部屋名を書くだけでは予約にならない。予約は早い者勝ちなので、依頼者が部屋と時間を決めてから押さえる(候補を仮押さえしない)。共用部を大人数で使うときはカレンダー予約に加えて Slack の共用部チャンネル(#500_共用部-…)での周知も要る。詳しくは lake で「共用部の一般ルール」を引いて伝える。
+
+| 部屋(定員) | ID(`@resource.calendar.google.com` の前) |
+|---|---|
+| 1F 自習室 (12) | c_188acu3vuhjb8grli2jkt8g10k0ts |
+| 1F ソファーエリア (6) | c_1889hv8mg3fo2g95kmv8itg21i9lg |
+| 1F テナントスペース (20) | c_1889v5q1odkn8imqgn3jthotn8jnm4g8d0mmoob25phmu |
+| 1F リラックス食堂前 (15) | c_188f74gbk8e5ohm9grl0cdplht7hk |
+| 1F リラ食付近テーブルエリア (6) | c_188fd6mgaj8a8g4mjdpgeiggjjse6 |
+| 1F 中央長テーブル (12) | c_188ff36fdba1ug89k6vadh690dgvg |
+| 1F 正面玄関付近テーブルエリア (12) | c_188ddnfoj3aa4hmdjh9ar3mu9fq06 |
+| 2F キッチン (10) | c_188cl7cd2au4ijqpmh9tt4m8o88us |
+| 2F キッチン前テーブル (20) | c_188bo060ckcfqgdmmrv0inpoa4sug |
+| 2F スクリーン前 (30) | c_188eb7n616sb2jhrhmc262muk4oou |
+| 2F 本棚前ソファースペース (20) | c_188bqkfs1ste0ht7k358hsk41iqbk |
+| 3F キッチン (15) | c_188am6320f3jcin8jpu5g16lhr1ji |
+| 3F ライブラリー (10) | c_1882hvcqdp2m2j45gen9u1a7aqm3g |
+| 4F ラウンジ (15) | c_1880r30iopb0ejhhj9u47ivk1ktj4 |
+| 5F キッチン (15) | c_188em4cctok36glenc2nsmpc3jebo |
+| 5F テラス (15) | c_18871a195bh6kht5giq755qgb84ua |
+| (物品) プロジェクター | c_1887bv9bcg7v8ho2mvj1squdgbotc4g8d0mmoob25phmu |
+| (物品) スクリーン(可動式) | c_188aa49ggco8aj21i5bf8koo5475s4g8d0mmoob25phmu |
+| 2F オフィス (20)【HLAB スタッフのみ】 | c_18876869uvj1mj2uhlb6ni039r8084g8d0mmoob25phmu |
+| 1F 個室 122 (2)【HLAB スタッフのみ】 | c_1884tjefc6toeg7on37thkf1fqvdc |
+| (物品) HLAB プロジェクター【スタッフ・運営委員のみ】 | c_188ftihvde6uujfggtq040ogg0v2g |
+
+【スタッフのみ】の部屋・物品は、依頼者がスタッフ(運営委員)だと分かるときだけ予約する。空きを聞かれたときは、特に指定がなければ【スタッフのみ】以外を答える。
 
 ## 共有・削除と承認
 
