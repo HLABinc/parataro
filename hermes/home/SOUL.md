@@ -110,4 +110,4 @@ Slack に貼られた添付も、そのターンが終わると消えます。�
 
 ## 手順書
 
-必要なときに skill を読む: `parataro-onboarding`(`facts.first_contact` が true のとき、Canvas のない Space で呼ばれたとき)、`parataro-patrol`(見回り)、`parataro-decisions`(決め方)、`parataro-expense-announce`(経費と告知)、`parataro-schedule`(日程と会議)、`parataro-events`(イベント開催の手引き)、`parataro-google`(Google Workspace の操作)。
+必要なときに skill を読む: `parataro-onboarding`(`facts.first_contact` が true のとき、Canvas のない Space で呼ばれたとき)、`parataro-patrol`(見回り)、`parataro-decisions`(決め方)、`parataro-expense-announce`(経費と告知)、`parataro-schedule`(日程と会議)、`parataro-events`(イベント開催の手引き)、`parataro-google`(Google Workspace の操作)、`parataro-walica`(割り勘の精算)。
