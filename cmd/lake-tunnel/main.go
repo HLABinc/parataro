@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -108,6 +109,8 @@ func handle(conn net.Conn, cfg config) {
 		log.Printf("%s: cannot start ssh: %v", peer, err)
 		return
 	}
+	live.Store(cmd.Process, struct{}{})
+	defer live.Delete(cmd.Process)
 	log.Printf("connection from %s", peer)
 
 	// 上り: 相手が送り終えたら ssh に EOF を渡すだけ。下りはそのまま生きている(半閉じ)
@@ -148,8 +151,26 @@ func serve(ln net.Listener, cfg config) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		go handle(conn, cfg)
+		inflight.Add(1)
+		go func() {
+			defer inflight.Done()
+			handle(conn, cfg)
+		}()
 	}
+}
+
+// live holds the running ssh children so a stop (SIGTERM) can kill them instead of orphaning them.
+var (
+	live     sync.Map // *os.Process
+	inflight sync.WaitGroup
+)
+
+func killAll() {
+	live.Range(func(p, _ any) bool {
+		_ = p.(*os.Process).Kill()
+		return true
+	})
+	inflight.Wait()
 }
 
 func main() {
@@ -182,4 +203,5 @@ func main() {
 		_ = ln.Close()
 	}()
 	serve(ln, cfg)
+	killAll()
 }

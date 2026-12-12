@@ -197,9 +197,10 @@ func patrolChecks(home string, r *report) error {
 	return nil
 }
 
-// sqliteQuery runs a read-only query through the sqlite3 CLI and decodes its JSON rows.
+// sqliteQuery runs a SELECT through the sqlite3 CLI and decodes its JSON rows.
+// No -readonly: the plugin DB is WAL, and with the gateway down (no -shm) a read-only open fails.
 func sqliteQuery(db, query string, rows any) error {
-	cmd := exec.Command("sqlite3", "-readonly", "-json", db, query)
+	cmd := exec.Command("sqlite3", "-json", db, query)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

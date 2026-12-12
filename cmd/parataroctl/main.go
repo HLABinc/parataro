@@ -1,5 +1,5 @@
 // parataroctl is parataro's ops helper in Go, replacing bin/status.py and the
-// inline shell+python parts of bin/parataro: status, allowlist, stop, resume, meet-pinned.
+// inline shell+python parts of bin/parataro: status, allowlist, meet-pinned (stop/resume stay in bin/parataro).
 package main
 
 import (
@@ -21,8 +21,6 @@ func newClient() *http.Client {
 func usage() int {
 	fmt.Fprint(os.Stderr, `usage: parataroctl status HOME [--hermes PATH]
        parataroctl allowlist HOME
-       parataroctl stop HOME
-       parataroctl resume HOME
        parataroctl meet-pinned PLUGINS_DIR SHA
 `)
 	return 2
@@ -51,20 +49,11 @@ func run(args []string, stdout io.Writer) int {
 			}
 		}
 		return runStatus(home, hermes, stdout)
-	case "allowlist", "stop", "resume":
+	case "allowlist":
 		if len(rest) != 1 {
 			return usage()
 		}
-		var err error
-		switch cmd {
-		case "allowlist":
-			err = allowlist(rest[0], stdout)
-		case "stop":
-			err = stop(rest[0], stdout)
-		default:
-			err = resume(rest[0], stdout)
-		}
-		if err != nil {
+		if err := allowlist(rest[0], stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "parataroctl: "+err.Error())
 			return 1
 		}

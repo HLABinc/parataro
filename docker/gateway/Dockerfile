@@ -9,8 +9,10 @@ COPY go.mod go.sum ./
 COPY internal ./internal
 COPY cmd/parataro-box ./cmd/parataro-box
 COPY cmd/meet-patch ./cmd/meet-patch
+COPY cmd/parataroctl ./cmd/parataroctl
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-box ./cmd/parataro-box \
- && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/meet-patch ./cmd/meet-patch
+ && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/meet-patch ./cmd/meet-patch \
+ && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataroctl ./cmd/parataroctl
 
 FROM ${HERMES_IMAGE}
 
@@ -19,7 +21,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-noto-cjk socat sqlite3 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=box /out/parataro-box /out/meet-patch /usr/local/bin/
+# parataroctl status はコンテナの中で動かす(gateway.pid の確認と sqlite3 が要る)
+COPY --from=box /out/parataro-box /out/meet-patch /out/parataroctl /usr/local/bin/
 
 # 起動時に $HERMES_HOME へ配る内容の正本。差分の入れ替えは 00-parataro-content が行う。
 COPY hermes/home/config.yaml /opt/parataro/home/config.yaml

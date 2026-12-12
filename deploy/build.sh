@@ -17,6 +17,9 @@ docker info >/dev/null 2>&1 || die "docker に届きません(Colima は起き�
 free_kib=$(in_data_host "df -Pk /var/lib | awk 'NR==2{print \$4}'")
 [ "${free_kib:-0}" -ge 8388608 ] || die "空きが $((free_kib / 1024)) MiB しかありません(8 GiB 必要)"
 
+echo "0/2 host tools (out/bin: bin/parataro と rollback-mac.sh が使う)"
+"$DEPLOY_ROOT/deploy/build-tools.sh"
+
 echo "1/2 sandbox-rootfs($platform)"
 BUILDX_PLATFORM=$platform "$DEPLOY_ROOT/docker/sandbox-rootfs/build.sh"
 

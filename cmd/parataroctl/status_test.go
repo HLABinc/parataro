@@ -326,7 +326,7 @@ func TestStatusUsage(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(db), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := execSQLite(db, "CREATE TABLE usage_month (month TEXT, space TEXT, tokens_in INT, tokens_out INT)"); err != nil {
+	if output, err := execSQLite(db, "PRAGMA journal_mode=WAL; CREATE TABLE usage_month (month TEXT, space TEXT, tokens_in INT, tokens_out INT)"); err != nil {
 		t.Skipf("sqlite3 unavailable (%v: %s)", err, output)
 	}
 	month := time.Now().Format("2006-01")

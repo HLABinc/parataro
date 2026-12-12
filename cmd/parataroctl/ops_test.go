@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 )
@@ -147,54 +146,6 @@ func TestMeetPinned(t *testing.T) {
 	missing := t.TempDir()
 	if meetPinned(missing, sha) {
 		t.Error("meetPinned without .install-metadata.json = true")
-	}
-}
-
-func TestStopResume(t *testing.T) {
-	home := t.TempDir()
-	log := filepath.Join(t.TempDir(), "log")
-	hermes := filepath.Join(t.TempDir(), "hermes")
-	writeFile(t, hermes, "#!/bin/sh\necho \"$@\" >> \"$HERMES_LOG\"\n")
-	if err := os.Chmod(hermes, 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HERMES_BIN", hermes)
-	t.Setenv("HERMES_LOG", log)
-	marker := filepath.Join(home, "parataro.stopped")
-	active := filepath.Join(home, "workspace", "meetings", ".active.json")
-
-	var buf bytes.Buffer
-	if code := run([]string{"stop", home}, &buf); code != 0 {
-		t.Fatalf("stop exit = %d", code)
-	}
-	if buf.String() != "stopped (投稿・起床を止めました)\n" {
-		t.Errorf("stop output = %q", buf.String())
-	}
-	if !exists(marker) {
-		t.Error("stop did not create parataro.stopped")
-	}
-	if _, err := os.Stat(log); err == nil {
-		t.Error("stop ran hermes without an active meeting")
-	}
-
-	writeFile(t, active, `{}`)
-	buf.Reset()
-	if code := run([]string{"stop", home}, &buf); code != 0 {
-		t.Fatalf("stop exit = %d", code)
-	}
-	if raw, err := os.ReadFile(log); err != nil || strings.TrimSpace(string(raw)) != "meet stop" {
-		t.Errorf("hermes call = %q, %v", raw, err)
-	}
-
-	buf.Reset()
-	if code := run([]string{"resume", home}, &buf); code != 0 {
-		t.Fatalf("resume exit = %d", code)
-	}
-	if buf.String() != "resumed\n" || exists(marker) {
-		t.Errorf("resume output = %q, marker still there: %v", buf.String(), exists(marker))
-	}
-	if code := run([]string{"resume", home}, &buf); code != 0 {
-		t.Errorf("resume without a marker exit = %d", code)
 	}
 }
 

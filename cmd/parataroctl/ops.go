@@ -8,18 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
-
-// hermesBin mirrors bin/parataro: HERMES_BIN overrides the hermes executable.
-func hermesBin() string {
-	if bin := os.Getenv("HERMES_BIN"); bin != "" {
-		return bin
-	}
-	return "hermes"
-}
 
 type slackUser struct {
 	ID           string `json:"id"`
@@ -107,6 +98,10 @@ func setEnvValue(path, key, value string) error {
 		tmp.Close()
 		return errors.New("cannot write .env")
 	}
+	if err := tmp.Sync(); err != nil { // a crash after rename must not leave an empty .env
+		tmp.Close()
+		return errors.New("cannot write .env")
+	}
 	if err := tmp.Close(); err != nil {
 		return errors.New("cannot write .env")
 	}
@@ -130,31 +125,6 @@ func allowlist(home string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "allowlist: %d users\n", len(ids))
-	return nil
-}
-
-// stop marks parataro as stopped and leaves an active Meet call.
-func stop(home string, stdout io.Writer) error {
-	if err := os.WriteFile(filepath.Join(home, "parataro.stopped"), nil, 0600); err != nil {
-		return errors.New("cannot create parataro.stopped")
-	}
-	if isFile(filepath.Join(home, "workspace", "meetings", ".active.json")) {
-		cmd := exec.Command(hermesBin(), "meet", "stop")
-		cmd.Env = append(os.Environ(), "HERMES_HOME="+home)
-		cmd.Stdout, cmd.Stderr = stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return errors.New("hermes meet stop failed")
-		}
-	}
-	fmt.Fprintln(stdout, "stopped (投稿・起床を止めました)")
-	return nil
-}
-
-func resume(home string, stdout io.Writer) error {
-	if err := os.Remove(filepath.Join(home, "parataro.stopped")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("cannot remove parataro.stopped")
-	}
-	fmt.Fprintln(stdout, "resumed")
 	return nil
 }
 

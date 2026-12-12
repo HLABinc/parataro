@@ -12,6 +12,7 @@ case $(uname -m) in
   *) HOST_ARCH=$(uname -m) ;;
 esac
 GOARCH=${GOARCH:-$HOST_ARCH}
+# google-token と monitor はコンテナで動く。ホスト版は手元の確認用
 TOOLS="parataroctl meet-patch lake-tunnel google-token monitor"
 
 mkdir -p "$OUT"
@@ -23,7 +24,7 @@ fi
 
 if [ -n "$go" ]; then
   echo "go: $go ($GOOS/$GOARCH)"
-  build() { (cd "$ROOT" && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" "$go" build -trimpath -o "out/bin/$1" "./cmd/$1"); }
+  build() { (cd "$ROOT" && GOTOOLCHAIN=local GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" "$go" build -trimpath -o "out/bin/$1" "./cmd/$1"); }
 else
   echo "go がないので golang:1.27.5-trixie で組みます" >&2
   command -v docker >/dev/null 2>&1 || { echo "go も docker もありません。go を入れるか GO=... を指定してください" >&2; exit 1; }
