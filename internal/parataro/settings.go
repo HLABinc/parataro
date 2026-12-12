@@ -20,11 +20,11 @@ import (
 
 // Settings keys, as they appear in facts["settings"].
 const (
-	ExternalShare        = "external_share"          // 承認 / そのまま / 禁止
-	ShareWithoutApproval = "share_without_approval"  // comma separated emails/domains
-	FullDelete           = "full_delete"             // 承認 / 禁止
-	Shell                = "shell"                   // 使う / 使わない
-	WorkFolder           = "work_folder"             // Drive folder URL or ID
+	ExternalShare        = "external_share"         // 承認 / そのまま / 禁止
+	ShareWithoutApproval = "share_without_approval" // comma separated emails/domains
+	FullDelete           = "full_delete"            // 承認 / 禁止
+	Shell                = "shell"                  // 使う / 使わない
+	WorkFolder           = "work_folder"            // Drive folder URL or ID
 )
 
 // pythonSpace is Python's unicode \s for str, which Go's ASCII \s is not.
