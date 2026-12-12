@@ -16,7 +16,7 @@ FROM ${HERMES_IMAGE}
 
 # fonts-noto-cjk: Meet の画面を日本語で描くため。socat: Mac のモデル中継(127.0.0.1:20100)。
 RUN apt-get update \
- && apt-get install -y --no-install-recommends fonts-noto-cjk socat \
+ && apt-get install -y --no-install-recommends fonts-noto-cjk socat sqlite3 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=box /out/parataro-box /out/meet-patch /usr/local/bin/
