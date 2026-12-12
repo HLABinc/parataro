@@ -92,9 +92,9 @@ in_data_host "install -d -m 0700 -o 10000 -g 10000 '$HOME_DIR' && install -d -m 
 in_data_host "mkdir -p '$HOME_DIR/cache'"
 
 echo "copying..."
-( cd "$SRC" && tar -cf - $present ) | in_data_host_stream "$HOME_DIR"
-( cd "$PROD/hermes/home" && tar -cf - config.yaml ) | in_data_host_stream "$HOME_DIR"
-( cd "$(dirname "$SA_KEY")" && tar -cf - "$(basename "$SA_KEY")" ) | in_data_host_stream "$SECRETS"
+( cd "$SRC" && COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - $present ) | in_data_host_stream "$HOME_DIR"
+( cd "$PROD/hermes/home" && COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - config.yaml ) | in_data_host_stream "$HOME_DIR"
+( cd "$(dirname "$SA_KEY")" && COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - "$(basename "$SA_KEY")" ) | in_data_host_stream "$SECRETS"
 
 echo "finishing (owner, modes, container paths)..."
 finish=$(mktemp)
