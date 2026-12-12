@@ -6,10 +6,12 @@ mount -t devtmpfs devtmpfs /dev
 mount -t proc -o nosuid,nodev,noexec proc /proc
 mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run
-mount -t ext4 -o rw,noatime /dev/vda /mnt
+mount -t ext4 -o rw,noatime,discard /dev/vda /mnt
+# The initramfs becomes a lower layer; remount it before /proc moves away,
+# because mount reads /proc/mounts to list the current mounts.
+mount -o remount,ro /
 for dir in dev proc sys run; do mount --move "/$dir" "/mnt/$dir"; done
 mkdir -p /mnt/run/kw-lower
-mount -o remount,ro /
 cd /mnt
 pivot_root . run/kw-lower
 cd /

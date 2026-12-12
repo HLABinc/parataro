@@ -128,7 +128,7 @@ type Image struct {
 
 type Response struct {
 	OK         bool
-	Error      string      `json:",omitempty"` // Docker-like message; "No such container: X" for missing
+	Error      string      `json:",omitempty"` // bare message (parataro-box adds "docker: Error response from daemon: "); NotFound for missing
 	NotFound   bool        `json:",omitempty"`
 	ID         string      `json:",omitempty"` // run
 	ExitCode   int         `json:",omitempty"` // run without Detach

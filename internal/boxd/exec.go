@@ -68,7 +68,7 @@ func (s *server) run(ctx context.Context, spec *boxproto.RunSpec, client net.Con
 		return startupFailed(err)
 	}
 	cmd := boxproto.Request{Op: boxproto.OpExec, Exec: &boxproto.ExecSpec{
-		Cmd: command(spec), Env: spec.Env, User: spec.User, WorkingDir: spec.WorkingDir,
+		Cmd: command(spec), Env: spec.Env, User: spec.User, WorkingDir: spec.WorkingDir, Stdin: spec.Stdin,
 	}}
 	c, err := dialExec(ctx, g, cmd)
 	if err != nil {
@@ -98,9 +98,6 @@ func (s *server) run(ctx context.Context, spec *boxproto.RunSpec, client net.Con
 		return s.streamRun(ctx, r, c, reader, client, input)
 	}
 	out := boxproto.Response{OK: true, ID: r.container.Id}
-	if client != nil {
-		_ = boxproto.WriteJSONLine(client, out)
-	}
 	if spec.Detach {
 		go func() {
 			defer c.Close()
@@ -233,7 +230,7 @@ func (s *server) exec(ctx context.Context, client net.Conn, input *bufio.Reader,
 		return
 	}
 	if g == nil {
-		_ = boxproto.WriteJSONLine(client, boxproto.Response{Error: "Error response from daemon: container " + r.container.Id + " is not running"})
+		_ = boxproto.WriteJSONLine(client, boxproto.Response{Error: "container " + r.container.Id + " is not running"})
 		return
 	}
 	failStream := func() {

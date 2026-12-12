@@ -357,7 +357,11 @@ func (s *server) serveConn(ctx context.Context, c net.Conn) {
 		if req.Run.Detach || !req.Run.Stdin {
 			go discardUntilClosed(reader, cancel)
 		}
-		s.run(ctx, req.Run, c, reader)
+		res := s.run(ctx, req.Run, c, reader)
+		// A streaming run answers and then sends frames from inside run.
+		if req.Run.Detach || !req.Run.Stdin {
+			_ = boxproto.WriteJSONLine(c, res)
+		}
 	default:
 		_ = boxproto.WriteJSONLine(c, s.request(req))
 	}

@@ -85,16 +85,21 @@ func RunGuest() error {
 	defer l.Close()
 	go proxyAccept(ctx, l, sockets)
 	// Discard guest console output by default; guest programs must not write to daemon logs.
+	// BOXD_DEBUG_CONSOLE copies it to stderr for boot failures.
 	var console io.Writer
-	if os.Getenv("BOXD_GUEST_CONSOLE") != "" {
+	if os.Getenv("BOXD_DEBUG_CONSOLE") != "" {
 		console = os.Stderr
 	}
-	return roomette.Run(ctx, roomette.Config{
+	err = roomette.Run(ctx, roomette.Config{
 		Kernel: roomette.Bundle, Sockets: sockets, Network: network, Loopback: false, Console: console,
 		Memory: g.MemoryMiB << 20, CPUs: g.CPUs, Shares: shares,
 		Disks:     []roomette.Disk{{Overlay: overlay}},
 		InitFiles: map[string][]byte{"init": init, "parataro-box.json": data},
 	})
+	if err != nil && console == nil {
+		err = fmt.Errorf("%w (set BOXD_DEBUG_CONSOLE=1 for the guest console)", err)
+	}
+	return err
 }
 
 func openShare(m guestMount) (roomette.Share, io.Closer, error) {

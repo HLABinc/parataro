@@ -303,7 +303,8 @@ func TestExecOnStoppedContainer(t *testing.T) {
 	if err := boxproto.ReadJSONLine(bufio.NewReader(c), &out); err != nil {
 		t.Fatal(err)
 	}
-	want := "Error response from daemon: container " + res.ID + " is not running"
+	// dockercli adds the "docker: Error response from daemon: " prefix itself.
+	want := "container " + res.ID + " is not running"
 	if out.OK || out.NotFound || out.Error != want {
 		t.Fatalf("exec on stopped container: %+v, want %q", out, want)
 	}
@@ -395,12 +396,21 @@ func (g *fakeGuest) Dial(_ context.Context) (net.Conn, error) {
 		}()
 		r := bufio.NewReader(b)
 		var req boxproto.Request
-		if boxproto.ReadJSONLine(r, &req) != nil || boxproto.WriteJSONLine(b, boxproto.Response{OK: true}) != nil || req.Op == boxproto.OpPing {
+		if boxproto.ReadJSONLine(r, &req) != nil {
 			return
 		}
-		g.mu.Lock()
-		g.reqs = append(g.reqs, req)
-		g.mu.Unlock()
+		if req.Op != boxproto.OpPing {
+			// Record before answering: the caller checks lastExec as soon as it sees OK.
+			g.mu.Lock()
+			g.reqs = append(g.reqs, req)
+			g.mu.Unlock()
+		}
+		if boxproto.WriteJSONLine(b, boxproto.Response{OK: true}) != nil {
+			return
+		}
+		if req.Op == boxproto.OpPing {
+			return
+		}
 		switch req.Exec.Cmd[0] {
 		case "probe":
 			_ = boxproto.WriteFrame(b, boxproto.FrameStdout, []byte("stdout"))

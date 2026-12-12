@@ -18,6 +18,8 @@ Each `tag` must match a `roomette.Share.Tag`; also wrap read-only shares with `v
 
 The bootstrap mounts ext4 directly and pivots to it. Roomette's `kw/rc` configures local devices and applies addresses, routes, and DNS from the kernel command line (Roomette's default avoids an actual DHCP exchange). Pass `Network: nil` for an offline guest. Do not enable Roomette's shared host loopback. `tini` is PID 1 and reaps orphaned processes; it starts `box-agent`.
 
+The guest console is discarded. Set `BOXD_DEBUG_CONSOLE=1` on boxd to copy it (kernel messages, boot failures, PID 1 output) to boxd's stderr.
+
 Dial guest vsock port **1024**. The agent accepts one `boxproto` request per stream. Use `{"Op":"ping"}` for readiness and retry if the guest isn't listening yet. For `exec`, send `FrameStdinClose` to signal stdin EOF; closing or half-closing the transport before the final `FrameExit`/`FrameError` cancels the exec and kills its process group. An argv that cannot start sends `FrameError` after the OK handshake.
 
 ## Build
