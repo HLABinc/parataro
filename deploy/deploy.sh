@@ -1,0 +1,138 @@
+#!/bin/sh
+# 切り替え。ask bot の releases/<sha>/deploy.sh と同じ流儀。
+#   1. 事前確認(動いている会話・Meet・定期実行が無い、イメージがある、ディスクがある)
+#   2. 旧 gateway を止める
+#   3. WAL ごと tar で控える
+#   4. compose up -d --no-build
+#   5. healthy を待つ。失敗したら ERR trap で戻す(旧 gateway をホストで起動し直す)
+#
+#   deploy/deploy.sh --dry-run   何をするかだけ出す
+set -eu
+. "$(dirname "$0")/lib.sh"
+
+DRY=0
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run|-n) DRY=1 ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        *) die "unknown option: $arg" ;;
+    esac
+done
+
+DATA=$(data_dir)
+HOME_DIR=$DATA/home
+BACKUPS=$DATA/backups
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-240}
+stopped_old=0
+
+say() { echo "deploy: $*"; }
+
+rollback() {
+    [ "$DRY" = 1 ] && return 0
+    say "失敗したので戻します"
+    compose stop >/dev/null 2>&1 || true
+    if [ "$PLATFORM" = mac ] && [ -x "$DEPLOY_ROOT/deploy/rollback-mac.sh" ]; then
+        "$DEPLOY_ROOT/deploy/rollback-mac.sh" || say "rollback も失敗しました。手で bin/parataro start を流してください"
+    else
+        say "NAS では旧構成がありません。compose を直して再実行してください"
+    fi
+}
+
+on_exit() {
+    rc=$?
+    if [ "$rc" -ne 0 ] && [ "$stopped_old" = 1 ]; then
+        rollback
+    fi
+    exit "$rc"
+}
+trap on_exit EXIT
+
+# --- 1. 事前確認 -------------------------------------------------------------
+docker info >/dev/null 2>&1 || die "docker に届きません(Colima は起きていますか)"
+
+for svc in gateway boxd google-token monitor guard; do
+    image=$(compose config --images 2>/dev/null | grep -m1 "^parataro-dev/$svc:" || true)
+    [ -n "$image" ] || continue
+    docker image inspect "$image" >/dev/null 2>&1 || die "$image がありません。先に deploy/build.sh"
+done
+[ -n "$(read_data_file "$HOME_DIR/.env")" ] || die "$HOME_DIR/.env がありません。先に deploy/migrate-mac.sh"
+[ -f "$HOME_DIR/config.yaml" ] || [ -n "$(read_data_file "$HOME_DIR/config.yaml")" ] || die "$HOME_DIR/config.yaml がありません"
+
+# 動いている会話・Meet・定期実行があれば切り替えない。
+assert_idle() {
+    for home in "$PROD/run/home" "$HOME_DIR"; do
+        if [ -f "$home/workspace/meetings/.active.json" ]; then
+            die "Meet が進行中です($home/workspace/meetings/.active.json)"
+        fi
+        state=$(cat "$home/gateway_state.json" 2>/dev/null || read_data_file "$home/gateway_state.json")
+        active_work "$state" && rc=0 || rc=$?
+        case $rc in
+            0) ;;
+            2) say "$home/gateway_state.json が読めません(未起動なら問題ありません)" ;;
+            *) die "稼働中の会話か定期実行があります($home/gateway_state.json の active_work)" ;;
+        esac
+    done
+}
+assert_idle
+
+say "platform=$PLATFORM data=$DATA tag=$TAG"
+
+# --- 2. 旧 gateway を止める --------------------------------------------------
+old_pid=
+if [ -f "$PROD/run/home/gateway.pid" ]; then
+    old_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$PROD/run/home/gateway.pid" | head -1)
+    [ -n "$old_pid" ] || old_pid=$(tr -dc '0-9' < "$PROD/run/home/gateway.pid")
+fi
+if [ -z "$old_pid" ] || ! ps -p "$old_pid" >/dev/null 2>&1; then
+    old_pid=$(pgrep -f 'gateway run --accept-hooks' 2>/dev/null | head -1 || true)
+fi
+
+if [ "$DRY" = 1 ]; then
+    say "dry-run: 止める旧 gateway pid=${old_pid:-none}"
+    say "dry-run: 控え -> $BACKUPS/home-$TS.tgz"
+    say "dry-run: compose up -d --no-build(healthy 待ち ${HEALTH_TIMEOUT}s)"
+    exit 0
+fi
+
+if [ -n "$old_pid" ] && ps -p "$old_pid" >/dev/null 2>&1; then
+    say "旧 gateway(pid $old_pid)を止めます"
+    kill -TERM "$old_pid" 2>/dev/null || true
+    i=0
+    while ps -p "$old_pid" >/dev/null 2>&1 && [ "$i" -lt 30 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if ps -p "$old_pid" >/dev/null 2>&1; then
+        say "30秒で終わらないので KILL します"
+        kill -KILL "$old_pid" 2>/dev/null || true
+        sleep 2
+    fi
+    stopped_old=1
+fi
+compose stop gateway >/dev/null 2>&1 || true
+
+# --- 3. 控える(WAL ごと) ----------------------------------------------------
+say "控えます -> $BACKUPS/home-$TS.tgz"
+in_data_host "install -d -m 0700 -o 10000 -g 10000 '$BACKUPS' && tar -czf '$BACKUPS/home-$TS.tgz' -C '$DATA' home && chown 10000:10000 '$BACKUPS/home-$TS.tgz'"
+
+# --- 4. 上げる --------------------------------------------------------------
+say "compose up -d --no-build"
+compose up -d --no-build
+
+# --- 5. healthy を待つ -------------------------------------------------------
+say "healthy を待ちます(最大 ${HEALTH_TIMEOUT}s)"
+i=0
+while [ "$i" -lt "$HEALTH_TIMEOUT" ]; do
+    state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+        "$(compose ps -q gateway)" 2>/dev/null || echo missing)
+    [ "$state" = healthy ] && break
+    sleep 3
+    i=$((i + 3))
+done
+[ "$state" = healthy ] || die "gateway が healthy になりません(state=$state)。docker compose logs gateway を見てください"
+
+stopped_old=0
+trap - EXIT
+say "done"
+compose ps

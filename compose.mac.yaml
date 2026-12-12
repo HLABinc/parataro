@@ -1,0 +1,14 @@
+# Mac(Colima, arm64)の差分。compose.yaml に重ねる。
+#   docker compose -f compose.yaml -f compose.mac.yaml ...
+services:
+  gateway:
+    # モデル中継と既存の lake トンネルは Mac の 127.0.0.1 に居る。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # gateway の中の socat が 127.0.0.1:20100 で待ち、host.docker.internal:10100 へ中継する。
+      PARATARO_MODEL_RELAY: "1"
+      # 注意: Hermes は $HERMES_HOME/.env を override=True で読むので、実際に効くのは .env の値。
+      # deploy/migrate-mac.sh が同じ値を .env に書く。ここは Mac の値を1か所に残すための控え。
+      PARATARO_MODEL_BASE_URL: http://127.0.0.1:20100/v1
+      LAKE_MCP_URL: http://host.docker.internal:18130/mcp

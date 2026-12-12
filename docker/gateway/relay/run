@@ -1,0 +1,6 @@
+#!/command/with-contenv sh
+# Mac のモデルプロキシへの TCP 中継。ゲストではなく gateway の中からだけ使う。
+# socat は接続ごとに名前解決するので、host-gateway の IP が変わっても追従する。
+set -eu
+[ "${PARATARO_MODEL_RELAY:-0}" = 1 ] || exit 0
+exec socat TCP-LISTEN:20100,bind=127.0.0.1,fork,reuseaddr,keepalive TCP:host.docker.internal:10100

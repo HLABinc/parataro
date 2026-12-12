@@ -1,0 +1,65 @@
+# syntax=docker/dockerfile:1
+# parataro の gateway。Hermes 本体は固定 digest の公式イメージをそのまま使い、上に
+# parataro-box・同梱ドキュメント・固定版 google-meet・日本語フォント・モデル中継を足す。
+ARG HERMES_IMAGE=nousresearch/hermes-agent:v0.23.5@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+
+FROM golang:1.27.5-trixie AS box
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY internal ./internal
+COPY cmd/parataro-box ./cmd/parataro-box
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-box ./cmd/parataro-box
+
+FROM ${HERMES_IMAGE}
+
+# fonts-noto-cjk: Meet の画面を日本語で描くため。socat: Mac のモデル中継(127.0.0.1:20100)。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-noto-cjk socat \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=box /out/parataro-box /usr/local/bin/parataro-box
+
+# 起動時に $HERMES_HOME へ配る内容の正本。差分の入れ替えは 00-parataro-content が行う。
+COPY hermes/home/config.yaml /opt/parataro/home/config.yaml
+COPY hermes/home/SOUL.md /opt/parataro/home/SOUL.md
+COPY hermes/home/locales /opt/parataro/home/locales
+COPY hermes/home/parataro /opt/parataro/home/parataro
+COPY hermes/home/skills /opt/parataro/home/skills
+COPY hermes/plugins/parataro /opt/parataro/home/plugins/parataro
+COPY hermes/hooks/parataro-reactions /opt/parataro/home/hooks/parataro-reactions
+COPY bin/meet-patch.py /usr/local/lib/parataro/meet-patch.py
+
+# google-meet は bin/parataro setup_meet と同じ固定版を入れ、同じパッチを当てる。
+# パッチを当てないと register() が「Hermes 本体に同梱の google_meet がある」で早期 return し、
+# hermes meet も道具も生えない。パッチ後のファイルは hermes 所有のままにする(読めなくなるため)。
+RUN chown -R 10000:10000 /opt/parataro/home \
+ && HERMES_HOME=/opt/parataro/home hermes plugins install \
+      NousResearch/hermes-official-plugins#google-meet \
+      --ref f814c83d070944b376f16b20379867d64cef3d4b --yes-deps --no-enable --force \
+ && /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python \
+      /usr/local/lib/parataro/meet-patch.py /opt/parataro/home/plugins/google-meet \
+ && chown -R 10000:10000 /opt/parataro/home/plugins/google-meet \
+ && HERMES_HOME=/opt/parataro/home hermes meet setup
+
+# 画像の中身を $HERMES_HOME へ配る(s6 の cont-init。stage2 より先に走らせて SOUL.md/config.yaml を先に置く)。
+COPY docker/gateway/init/00-parataro-content /etc/cont-init.d/00-parataro-content
+RUN chmod 0755 /etc/cont-init.d/00-parataro-content
+
+# Mac のモデルプロキシへの中継(127.0.0.1:20100 -> host.docker.internal:10100)。
+# 生の TCP 中継なので Host ヘッダは 127.0.0.1:20100 のまま届く。
+# PARATARO_MODEL_RELAY=1 のときだけ動く(compose.mac.yaml)。NAS では枠だけ作られて即終了する。
+COPY docker/gateway/relay/run /etc/s6-overlay/s6-rc.d/parataro-relay/run
+COPY docker/gateway/relay/finish /etc/s6-overlay/s6-rc.d/parataro-relay/finish
+RUN mkdir -p /etc/s6-overlay/s6-rc.d/parataro-relay/dependencies.d \
+ && printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/parataro-relay/type \
+ && : > /etc/s6-overlay/s6-rc.d/parataro-relay/dependencies.d/base \
+ && : > /etc/s6-overlay/s6-rc.d/user/contents.d/parataro-relay \
+ && chmod 0755 /etc/s6-overlay/s6-rc.d/parataro-relay/run /etc/s6-overlay/s6-rc.d/parataro-relay/finish
+
+ENV HERMES_DOCKER_BINARY=/usr/local/bin/parataro-box \
+    PARATARO_CONTENT_DIR=/opt/parataro/home \
+    TZ=Asia/Tokyo
+
+# 起動の既定は bin/parataro start と同じ gateway 実行。--no-supervise で
+# コンテナの寿命 = gateway の寿命にする(再起動は compose の restart が持つ)。
+CMD ["gateway", "run", "--accept-hooks", "--no-supervise"]
