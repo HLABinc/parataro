@@ -16,8 +16,15 @@ export HERMES_HOME="$HOME_DIR"
 HERMES=${HERMES_BIN:-hermes}
 MEET_SOURCE=NousResearch/hermes-official-plugins#google-meet
 MEET_SHA=f814c83d070944b376f16b20379867d64cef3d4b
+TOOLS=${PARATARO_TOOLS:-$ROOT/out/bin}
 
 envval() { sed -n "s/^$1=//p" "$2" | tail -1 | tr -d '"'; }
+
+need() {  # 補助の道具は Go 製。用意されていなければビルドの仕方を言って止まる
+  for t in "$@"; do
+    [ -x "$TOOLS/$t" ] || { echo "$t がありません: deploy/build-tools.sh で $TOOLS にビルドしてください" >&2; exit 1; }
+  done
+}
 
 link() {  # 文書とコードはリポジトリを正とし、run/home からはリンクで見る
   mkdir -p "$(dirname "$2")"
@@ -62,17 +69,8 @@ setup() {
 }
 
 meet_pinned() {
-  python3 - "$HOME_DIR/plugins" "$MEET_SHA" <<'EOF'
-import json, sys
-from pathlib import Path
-plugins = Path(sys.argv[1])
-try:
-    record = json.loads((plugins / '.install-metadata.json').read_text())['google-meet']
-except (FileNotFoundError, KeyError):
-    raise SystemExit(1)
-raise SystemExit(not (record.get('revision') == sys.argv[2] and record.get('pinned') is True
-                     and (plugins / 'google-meet' / 'plugin.yaml').is_file()))
-EOF
+  need parataroctl
+  "$TOOLS/parataroctl" meet-pinned "$HOME_DIR/plugins" "$MEET_SHA"
 }
 
 setup_meet() {
@@ -88,35 +86,13 @@ setup_meet() {
 }
 
 patch_meet() {
-  python3 "$ROOT/bin/meet-patch.py" "$HOME_DIR/plugins/google-meet"
+  need meet-patch
+  "$TOOLS/meet-patch" "$HOME_DIR/plugins/google-meet"
 }
 
 allowlist() {  # 利用者の許可リストはワークスペースのメンバー一覧から作る(コード2)
-  ENV="$HOME_DIR/.env"
-  TOKEN=$(envval SLACK_BOT_TOKEN "$ENV")
-  USERS=$(SLACK_BOT_TOKEN="$TOKEN" python3 - <<'EOF'
-import json, os, urllib.request, urllib.parse
-out, cursor = [], ""
-while True:
-    q = urllib.parse.urlencode({"limit": 200, **({"cursor": cursor} if cursor else {})})
-    req = urllib.request.Request("https://slack.com/api/users.list?" + q,
-                                 headers={"Authorization": "Bearer " + os.environ["SLACK_BOT_TOKEN"]})
-    d = json.load(urllib.request.urlopen(req, timeout=20))
-    if not d.get("ok"):
-        raise SystemExit("users.list: " + str(d.get("error")))
-    out += [u["id"] for u in d["members"]
-            if not u.get("deleted") and not u.get("is_bot") and not u.get("is_restricted") and u["id"] != "USLACKBOT"]
-    cursor = (d.get("response_metadata") or {}).get("next_cursor")
-    if not cursor:
-        break
-print(",".join(out))
-EOF
-)
-  tmp="$ENV.tmp"
-  grep -v "^SLACK_ALLOWED_USERS=" "$ENV" > "$tmp" || true
-  echo "SLACK_ALLOWED_USERS=$USERS" >> "$tmp"
-  mv "$tmp" "$ENV"; chmod 600 "$ENV"
-  echo "allowlist: $(echo "$USERS" | tr ',' '\n' | grep -c .) users"
+  need parataroctl
+  "$TOOLS/parataroctl" allowlist "$HOME_DIR"
 }
 
 guard() {  # サンドボックスから内側サービスへの出口を塞ぐ(VM側の iptables。VM再起動で消えるので start でも掛け直す)
@@ -153,12 +129,12 @@ sandbox() {
   KEY="$HOME_DIR/secrets/google-sa.json"
   [ -f "$KEY" ] || { echo "$KEY がありません。Google サービスアカウント鍵を置いてからやり直してください" >&2; exit 1; }
   docker rm -f parataro-google-token >/dev/null 2>&1 || true
-  docker run -d --name parataro-google-token --network parataro-net --restart unless-stopped \
+  docker run -d --name parataro-google-token --network parataro-net --network-alias google-token \
+    --restart unless-stopped \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     -v "$KEY:/secrets/google-sa.json:ro" \
-    -v "$ROOT/bin/google-token.py:/app/google-token.py:ro" \
     -e PARATARO_GOOGLE_KEY=/secrets/google-sa.json \
-    python:3.12-slim python3 -I /app/google-token.py serve 8080
+    parataro-dev/google-token:${PARATARO_TAG:-dev}
   guard
   echo "sandbox ok"
 }
@@ -174,8 +150,12 @@ case "${1:-}" in
     echo "stopped (投稿・起床を止めました)"
     ;;
   resume) rm -f "$HOME_DIR/parataro.stopped"; echo "resumed" ;;
-  status) exec python3 "$ROOT/bin/status.py" "$HOME_DIR" "$HERMES" ;;
-  tunnel) exec python3 "$ROOT/bin/lake-tunnel.py" ;;
-  test) cd "$ROOT" && exec python3 -m unittest discover -s tests -v ;;
+  status) need parataroctl; exec "$TOOLS/parataroctl" status "$HOME_DIR" --hermes "$HERMES" ;;
+  tunnel) need lake-tunnel; exec "$TOOLS/lake-tunnel" ;;
+  test)
+    cd "$ROOT"
+    if go=$(command -v "${GO:-go}" 2>/dev/null); then "$go" test ./...; else echo "warning: go がありません。Go のテストは飛ばします" >&2; fi
+    # プラグイン本体(hermes/plugins/parataro)はまだ Python なので、そのテストだけは python3 が要る
+    exec python3 -m unittest discover -s tests -v ;;
   *) sed -n '2,11p' "$0"; exit 2 ;;
 esac

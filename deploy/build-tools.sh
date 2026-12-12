@@ -1,0 +1,46 @@
+#!/bin/sh
+# 補助の道具(bin/parataro が使う Go 製ツール)をホスト向けに out/bin へ組む。
+#   deploy/build-tools.sh
+# go は $GO、無ければ PATH の go。どちらも無ければ docker の golang イメージで組む。
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+OUT="$ROOT/out/bin"
+GOOS=${GOOS:-$(uname -s | tr '[:upper:]' '[:lower:]')}
+case $(uname -m) in
+  x86_64 | amd64) HOST_ARCH=amd64 ;;
+  arm64 | aarch64) HOST_ARCH=arm64 ;;
+  *) HOST_ARCH=$(uname -m) ;;
+esac
+GOARCH=${GOARCH:-$HOST_ARCH}
+TOOLS="parataroctl meet-patch lake-tunnel google-token monitor"
+
+mkdir -p "$OUT"
+if [ -n "${GO:-}" ]; then
+  go=$GO
+elif go=$(command -v go 2>/dev/null); then :; else
+  go=
+fi
+
+if [ -n "$go" ]; then
+  echo "go: $go ($GOOS/$GOARCH)"
+  build() { (cd "$ROOT" && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" "$go" build -trimpath -o "out/bin/$1" "./cmd/$1"); }
+else
+  echo "go がないので golang:1.27.5-trixie で組みます" >&2
+  command -v docker >/dev/null 2>&1 || { echo "go も docker もありません。go を入れるか GO=... を指定してください" >&2; exit 1; }
+  build() {
+    docker run --rm -v "$ROOT:/src" -w /src -u "$(id -u):$(id -g)" \
+      -e HOME=/tmp -e CGO_ENABLED=0 -e GOOS="$GOOS" -e GOARCH="$GOARCH" \
+      -e GOPATH=/tmp/gopath -e GOCACHE=/tmp/gocache -e GOFLAGS=-mod=mod \
+      golang:1.27.5-trixie go build -trimpath -o "out/bin/$1" "./cmd/$1"
+  }
+fi
+
+for t in $TOOLS; do
+  if [ -d "$ROOT/cmd/$t" ]; then
+    echo "build $t"
+    build "$t"
+  else
+    echo "skip $t: cmd/$t がまだありません" >&2
+  fi
+done
+ls -l "$OUT"

@@ -8,7 +8,7 @@
 |---|---|---|
 | `slack/manifest.json` | Slack アプリ | コード1 |
 | `hermes/home/config.yaml` | Hermes 設定(道具の制限、標準記憶と会話検索の停止、スレッドは人ごと) | コード2 |
-| `bin/parataro`, `bin/status.py` | セットアップ、起動、全体停止・再開、稼働確認、許可リスト | コード3 |
+| `bin/parataro`, `cmd/parataroctl` | セットアップ、起動、全体停止・再開、稼働確認(Go)、許可リスト(Go) | コード3 |
 | `hermes/plugins/parataro/context.py` | 実行コンテキストの確定(依頼者・Space・読ませる Canvas) | コード4 |
 | `hermes/plugins/parataro/__init__.py` | Canvas の道具、記録と開示、見回りとタイマー、投稿、直列化、使用量 | コード5〜8, 11, 12 |
 | `hermes/hooks/parataro-reactions/` | リアクションを付いたままの形で記録 | コード6 |

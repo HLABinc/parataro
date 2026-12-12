@@ -8,7 +8,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY internal ./internal
 COPY cmd/parataro-box ./cmd/parataro-box
-RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-box ./cmd/parataro-box
+COPY cmd/meet-patch ./cmd/meet-patch
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-box ./cmd/parataro-box \
+ && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/meet-patch ./cmd/meet-patch
 
 FROM ${HERMES_IMAGE}
 
@@ -17,7 +19,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-noto-cjk socat \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=box /out/parataro-box /usr/local/bin/parataro-box
+COPY --from=box /out/parataro-box /out/meet-patch /usr/local/bin/
 
 # 起動時に $HERMES_HOME へ配る内容の正本。差分の入れ替えは 00-parataro-content が行う。
 COPY hermes/home/config.yaml /opt/parataro/home/config.yaml
@@ -27,7 +29,6 @@ COPY hermes/home/parataro /opt/parataro/home/parataro
 COPY hermes/home/skills /opt/parataro/home/skills
 COPY hermes/plugins/parataro /opt/parataro/home/plugins/parataro
 COPY hermes/hooks/parataro-reactions /opt/parataro/home/hooks/parataro-reactions
-COPY bin/meet-patch.py /usr/local/lib/parataro/meet-patch.py
 
 # google-meet は bin/parataro setup_meet と同じ固定版を入れ、同じパッチを当てる。
 # パッチを当てないと register() が「Hermes 本体に同梱の google_meet がある」で早期 return し、
@@ -36,8 +37,7 @@ RUN chown -R 10000:10000 /opt/parataro/home \
  && HERMES_HOME=/opt/parataro/home hermes plugins install \
       NousResearch/hermes-official-plugins#google-meet \
       --ref f814c83d070944b376f16b20379867d64cef3d4b --yes-deps --no-enable --force \
- && /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python \
-      /usr/local/lib/parataro/meet-patch.py /opt/parataro/home/plugins/google-meet \
+ && /command/s6-setuidgid hermes /usr/local/bin/meet-patch /opt/parataro/home/plugins/google-meet \
  && chown -R 10000:10000 /opt/parataro/home/plugins/google-meet \
  && HERMES_HOME=/opt/parataro/home hermes meet setup
 
