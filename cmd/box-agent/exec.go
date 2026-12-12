@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,8 +54,18 @@ func serve(conn io.ReadWriteCloser) {
 
 func runExec(conn io.ReadWriteCloser, r io.Reader, spec *boxproto.ExecSpec) {
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	var finished atomic.Bool
+	// After the command exits, boxd closes the stream; that must not kill `nohup … &` children (docker keeps them).
+	defer func() {
+		if !finished.Load() {
+			cancel()
+		}
+	}()
 	disconnect := func() {
+		if finished.Load() {
+			_ = conn.Close()
+			return
+		}
 		cancel()
 		_ = conn.Close() // also unblock any writer in Wait
 	}
@@ -125,6 +136,7 @@ func runExec(conn io.ReadWriteCloser, r io.Reader, spec *boxproto.ExecSpec) {
 	if ctx.Err() != nil {
 		return
 	}
+	finished.Store(true)
 	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok {
 		code := status.ExitStatus()
 		if status.Signaled() {

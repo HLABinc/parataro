@@ -211,8 +211,10 @@ func (s *server) validate(spec *boxproto.RunSpec) (guestConfig, error) {
 	if memory == 0 {
 		memory = s.cfg.memoryMiB
 	}
-	if memory < roomette.MinMemory>>20 || memory > roomette.MaxMemory>>20 {
-		return g, fmt.Errorf("memory must be between %d and %d MiB", roomette.MinMemory>>20, roomette.MaxMemory>>20)
+	// Hermes probes cgroup support with --memory 64m; the VM is the boundary, so raise small values.
+	memory = max(memory, roomette.MinMemory>>20)
+	if memory > roomette.MaxMemory>>20 {
+		return g, fmt.Errorf("memory must be at most %d MiB", roomette.MaxMemory>>20)
 	}
 	used := make(map[string]bool)
 	addTarget := func(p string) error {

@@ -303,7 +303,8 @@ func (s *server) request(req boxproto.Request) boxproto.Response {
 					out.Containers = append(out.Containers, r.container)
 				case boxproto.OpStart:
 					if r.ending || !r.container.State.Running {
-						resp = failure(fmt.Errorf("cannot start a removed guest"))
+						// Guests are throwaway; Hermes reads this string and creates a fresh container.
+						resp = failure(fmt.Errorf("container %s is not running", r.container.Id))
 					}
 				case boxproto.OpStop, boxproto.OpRm:
 					remove := req.Op == boxproto.OpRm

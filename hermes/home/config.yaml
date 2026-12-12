@@ -58,8 +58,8 @@ known_plugin_toolsets:
 terminal:
   backend: docker
   docker_image: parataro-sandbox:1
-  docker_network: true                       # ネットは必要(parataro-net。出口制限は bin/parataro の iptables ルール)
-  docker_extra_args: ["--network", "parataro-net"]
+  docker_network: true                       # ネットは必要(parataro-box。出口制限は compose の guard)
+  docker_extra_args: ["--network", "parataro-box"]  # boxd はこの名前と none 以外を拒否する
   docker_mount_cwd_to_workspace: false
   container_persistent: false                # 会話ごとに新しいコンテナを作り、会話が終われば消す
   container_cpu: 1

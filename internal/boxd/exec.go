@@ -220,9 +220,9 @@ func (s *server) exec(ctx context.Context, client net.Conn, input *bufio.Reader,
 	s.mu.Lock()
 	r, res := s.resolve(req.Exec.Container)
 	var g guest
-	if res.OK && r.container.State.Running && !r.ending {
+	if res.OK && r.container.State.Running && !r.ending && r.guest != nil {
 		g = r.guest
-		r.active++
+		r.active++ // only counted when the deferred decrement below will run
 	}
 	s.mu.Unlock()
 	if !res.OK {
@@ -236,10 +236,6 @@ func (s *server) exec(ctx context.Context, client net.Conn, input *bufio.Reader,
 	failStream := func() {
 		_ = boxproto.WriteJSONLine(client, boxproto.Response{OK: true})
 		_ = boxproto.WriteFrame(client, boxproto.FrameError, []byte(guestLost))
-	}
-	if g == nil {
-		failStream()
-		return
 	}
 	defer func() {
 		s.mu.Lock()

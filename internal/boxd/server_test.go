@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HLABinc/parataro/internal/boxproto"
+	"github.com/adrianliechti/roomette"
 )
 
 func testServer(t *testing.T) (*server, boxproto.RunSpec, string, *fakeLauncher) {
@@ -57,7 +58,7 @@ func TestValidationAndImages(t *testing.T) {
 		{"image", func(r *boxproto.RunSpec) { r.Image = "not-built:1" }},
 		{"network", func(r *boxproto.RunSpec) { r.Network = "host" }},
 		{"cpu", func(r *boxproto.RunSpec) { r.CPUs = -1 }},
-		{"memory", func(r *boxproto.RunSpec) { r.MemoryMiB = 1 }},
+		{"memory", func(r *boxproto.RunSpec) { r.MemoryMiB = roomette.MaxMemory>>20 + 1 }}, // small values are raised, too large is refused
 		{"relative", func(r *boxproto.RunSpec) { r.Mounts[0].Source = "home" }},
 		{"missing", func(r *boxproto.RunSpec) { r.Mounts[0].Source = filepath.Join(root, "missing") }},
 		{"prefix", func(r *boxproto.RunSpec) { r.Mounts[0].Source = outside }},
