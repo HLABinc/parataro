@@ -34,7 +34,21 @@ apply() {
     fi
 }
 
+# 止まるとき(compose down)は自分の規則を外す。残すと後で同じ範囲を使う別の網まで落ちる。
+remove() {
+    while iptables -D DOCKER-USER -s "$SUBNET" -d "$SUBNET" -j ACCEPT 2>/dev/null; do :; done
+    while iptables -D DOCKER-USER -d "$SUBNET" -m conntrack --ctstate NEW -j DROP 2>/dev/null; do :; done
+    for dst in $PRIVATE; do
+        while iptables -D DOCKER-USER -s "$SUBNET" -d "$dst" -j DROP 2>/dev/null; do :; done
+    done
+    while iptables -D INPUT -i "$BRIDGE" -m conntrack --ctstate NEW -j DROP 2>/dev/null; do :; done
+    echo "guard: 規則を外しました"
+    exit 0
+}
+trap remove TERM INT
+
 while :; do
     apply || echo "guard: まだ掛けられません(docker/ブリッジ待ち)。${INTERVAL}秒後にやり直します" >&2
-    sleep "$INTERVAL"
+    sleep "$INTERVAL" &
+    wait $!
 done

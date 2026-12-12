@@ -62,6 +62,7 @@ terminal:
   docker_extra_args: ["--network", "parataro-box"]  # boxd はこの名前と none 以外を拒否する
   docker_mount_cwd_to_workspace: false
   container_persistent: false                # 会話ごとに新しいコンテナを作り、会話が終われば消す
+  docker_persist_across_processes: false     # プロセスをまたいで箱を残さない(放置分は boxd の idle 回収も効く)
   container_cpu: 1
   container_memory: 1024                     # MB。pandas が動く程度
   timeout: 180                               # 1コマンドの上限(秒)

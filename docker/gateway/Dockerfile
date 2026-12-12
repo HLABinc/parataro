@@ -41,6 +41,13 @@ RUN chown -R 10000:10000 /opt/parataro/home \
  && chown -R 10000:10000 /opt/parataro/home/plugins/google-meet \
  && HERMES_HOME=/opt/parataro/home hermes meet setup
 
+# plugins install はビルド時の HERMES_HOME(/opt/parataro/home/installs)に依存を入れるので、
+# 実行時の home からは見えない。google-meet の固定依存は本体の venv に入れる(pyproject.toml と同じ版)。
+RUN /opt/hermes/.venv/bin/python -m ensurepip \
+ && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir playwright==1.64.0 websockets==15.0.1 \
+ && /opt/hermes/.venv/bin/python -c 'import playwright.sync_api, websockets' \
+ && rm -rf /opt/parataro/home/installs
+
 # 画像の中身を $HERMES_HOME へ配る(s6 の cont-init。stage2 より先に走らせて SOUL.md/config.yaml を先に置く)。
 COPY docker/gateway/init/00-parataro-content /etc/cont-init.d/00-parataro-content
 RUN chmod 0755 /etc/cont-init.d/00-parataro-content

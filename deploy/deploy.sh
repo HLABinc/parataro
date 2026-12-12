@@ -62,7 +62,8 @@ done
 # 動いている会話・Meet・定期実行があれば切り替えない。
 assert_idle() {
     for home in "$PROD/run/home" "$HOME_DIR"; do
-        if [ -f "$home/workspace/meetings/.active.json" ]; then
+        if [ -f "$home/workspace/meetings/.active.json" ] \
+            || [ -n "$(read_data_file "$home/workspace/meetings/.active.json")" ]; then
             die "Meet が進行中です($home/workspace/meetings/.active.json)"
         fi
         state=$(cat "$home/gateway_state.json" 2>/dev/null || read_data_file "$home/gateway_state.json")
@@ -75,6 +76,11 @@ assert_idle() {
     done
 }
 assert_idle
+
+# 控えの tar が入る空きがあるか(旧を止めてから tar で落ちるのを避ける)。home の2倍を要求する。
+need_kib=$(in_data_host "du -sk '$HOME_DIR' | cut -f1")
+free_kib=$(in_data_host "df -Pk '$DATA' | awk 'NR==2{print \$4}'")
+[ "${free_kib:-0}" -ge $(( ${need_kib:-0} * 2 )) ] || die "$DATA の空きが足りません(${free_kib} KiB / 要 $(( ${need_kib:-0} * 2 )) KiB)"
 
 say "platform=$PLATFORM data=$DATA tag=$TAG"
 
@@ -114,7 +120,9 @@ compose stop gateway >/dev/null 2>&1 || true
 
 # --- 3. 控える(WAL ごと) ----------------------------------------------------
 say "控えます -> $BACKUPS/home-$TS.tgz"
-in_data_host "install -d -m 0700 -o 10000 -g 10000 '$BACKUPS' && tar -czf '$BACKUPS/home-$TS.tgz' -C '$DATA' home && chown 10000:10000 '$BACKUPS/home-$TS.tgz'"
+in_data_host "install -d -m 0700 -o 10000 -g 10000 '$BACKUPS' && tar -czf '$BACKUPS/home-$TS.tgz' -C '$DATA' home && chown 10000:10000 '$BACKUPS/home-$TS.tgz' && chmod 0600 '$BACKUPS/home-$TS.tgz'"
+# 新しい5つだけ残す。
+in_data_host "ls -1t '$BACKUPS'/home-*.tgz | tail -n +6 | xargs -r rm -f"
 
 # --- 4. 上げる --------------------------------------------------------------
 say "compose up -d --no-build"

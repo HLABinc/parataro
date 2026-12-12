@@ -119,8 +119,6 @@ old='docker_extra_args: ["--network", "parataro-net"]'
 new='docker_extra_args: ["--network", "parataro-box"]'
 if grep -qF "$old" "$home/config.yaml"; then
     sed -i "s|--network\", \"parataro-net\"|--network\", \"parataro-box\"|" "$home/config.yaml"
-else
-    echo "migrate: config.yaml の docker_extra_args が想定と違います。手で確認してください" >&2
 fi
 grep -qF "$new" "$home/config.yaml" || echo "migrate: config.yaml が parataro-box になっていません" >&2
 
@@ -130,6 +128,8 @@ chown 65532:65532 "$secrets/google-sa.json"
 chmod 0600 "$secrets/google-sa.json"
 chown -R 10000:10000 "$home"
 chmod 0700 "$home"
+# set_kv の mv と sed -i が作り直した2つを秘密の権限へ戻す
+chmod 0600 "$home/.env" "$home/config.yaml"
 SCRIPT
 run_data_script "$finish" "$HOME_DIR" "$SECRETS"
 rm -f "$finish"

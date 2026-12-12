@@ -36,7 +36,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD-SHELL", "hermes gateway status >/dev/null 2>&1"]
+      # hermes gateway status は止まっていても 0 を返すので、文言で判定する。
+      test: ["CMD-SHELL", "hermes gateway status 2>/dev/null | grep -q 'Gateway is running'"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -45,7 +46,7 @@ services:
     networks: [parataro-gw]
     depends_on:
       boxd:
-        condition: service_started
+        condition: service_healthy
 
   boxd:
     build:
@@ -61,6 +62,8 @@ services:
     volumes:
       - ${PARATARO_DATA:-/var/lib/parataro}/home:${PARATARO_DATA:-/var/lib/parataro}/home:ro
       - boxsock:/run/parataro-box
+      # ゲストごとの差分ディスク(疎)。コンテナの書き込み層に溜めない。
+      - boxwork:/var/lib/boxd
     # TCP の待受は無し。制御は boxsock の unix ソケットだけ(設計の「パスの約束」)。
     restart: unless-stopped
     logging: *logging
@@ -124,6 +127,7 @@ services:
 
 volumes:
   boxsock: {}
+  boxwork: {}
 
 networks:
   parataro-gw: {}
