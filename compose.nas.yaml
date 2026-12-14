@@ -1,5 +1,5 @@
 # NAS(DS920+, amd64)の差分。compose.yaml に重ねる。
-#   docker compose -f compose.yaml -f compose.nas.yaml ...
+#   sudo -n /usr/local/bin/docker compose --env-file .env -f compose.yaml -f compose.nas.yaml ...
 # .env に PARATARO_DATA=/volume1/docker/parataro と OPENCODEX_API_AUTH_TOKEN を置く。
 services:
   gateway:
@@ -17,15 +17,13 @@ services:
     environment:
       BOXD_MAX_GUESTS: ${BOXD_MAX_GUESTS:-2}
 
-  # Mac のモデルプロキシの代わり。OpenCodex v2.100.22 をソースから組む。
-  # ビルドには Git の index が要るので deploy/build.sh が BUILDKIT_CONTEXT_KEEP_GIT_DIR=1 を付ける。
+  # deploy/nas-ship-images.sh が Mac で clone した文脈を搬入し、NAS の BuildKit で組む。
   opencodex:
-    build:
-      context: https://github.com/lidge-jun/opencodex.git#v2.100.22
     image: parataro-dev/opencodex:2.100.22
+    pull_policy: never
     environment:
-      # 0.0.0.0 で待つのでデータ面のトークンが必須。gateway 側の
-      # $HERMES_HOME/.env の PARATARO_MODEL_API_KEY を同じ値にする。
+      # 0.0.0.0 で待つので admission トークンが必須。gateway は docs/deploy.md で作る
+      # 専用クライアントキー($HERMES_HOME/.env の PARATARO_MODEL_API_KEY)を使う。
       OPENCODEX_API_AUTH_TOKEN: ${OPENCODEX_API_AUTH_TOKEN:?set OPENCODEX_API_AUTH_TOKEN in .env}
     volumes:
       - opencodex-data:/home/bun/.opencodex

@@ -3,6 +3,7 @@
 #   deploy/build-tools.sh
 # go は $GO、無ければ PATH の go。どちらも無ければ docker の golang イメージで組む。
 set -eu
+. "$(dirname "$0")/lib.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/out/bin"
 GOOS=${GOOS:-$(uname -s | tr '[:upper:]' '[:lower:]')}
@@ -27,9 +28,13 @@ if [ -n "$go" ]; then
   build() { (cd "$ROOT" && GOTOOLCHAIN=local GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" "$go" build -trimpath -o "out/bin/$1" "./cmd/$1"); }
 else
   echo "go がないので golang:1.27.5-trixie で組みます" >&2
-  command -v docker >/dev/null 2>&1 || { echo "go も docker もありません。go を入れるか GO=... を指定してください" >&2; exit 1; }
+  if [ "$PLATFORM" = nas ]; then
+    docker_check
+  else
+    command -v docker >/dev/null 2>&1 || { echo "go も docker もありません。go を入れるか GO=... を指定してください" >&2; exit 1; }
+  fi
   build() {
-    docker run --rm -v "$ROOT:/src" -w /src -u "$(id -u):$(id -g)" \
+    docker_cmd run --rm -v "$ROOT:/src" -w /src -u "$(id -u):$(id -g)" \
       -e HOME=/tmp -e CGO_ENABLED=0 -e GOOS="$GOOS" -e GOARCH="$GOARCH" \
       -e GOPATH=/tmp/gopath -e GOCACHE=/tmp/gocache -e GOFLAGS=-mod=mod \
       golang:1.27.5-trixie go build -trimpath -o "out/bin/$1" "./cmd/$1"
