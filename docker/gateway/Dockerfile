@@ -20,6 +20,12 @@ FROM ${HERMES_IMAGE}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-noto-cjk socat sqlite3 \
  && rm -rf /var/lib/apt/lists/*
+# 本体イメージの /usr/local/lib に新しい libsqlite3 があり、Debian の sqlite3 CLI と版が食い違って起動しない。
+# CLI だけ Debian の libsqlite3 で動かす(PATH では /usr/local/bin が /usr/bin より先)。
+RUN d=$(dirname "$(ls /usr/lib/*-linux-gnu/libsqlite3.so.0)") \
+ && printf '#!/bin/sh\nexec env LD_LIBRARY_PATH=%s /usr/bin/sqlite3 "$@"\n' "$d" > /usr/local/bin/sqlite3 \
+ && chmod 0755 /usr/local/bin/sqlite3 \
+ && /usr/local/bin/sqlite3 -version
 
 # parataroctl status はコンテナの中で動かす(gateway.pid の確認と sqlite3 が要る)
 COPY --from=box /out/parataro-box /out/meet-patch /out/parataroctl /usr/local/bin/
