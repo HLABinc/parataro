@@ -1,0 +1,1377 @@
+{
+  "notes": "Python 3.14 python3 -I: fake parataro package only; urllib entry points and clock/sleep stubbed. No network. Form key ordering and JSON whitespace are not asserted.",
+  "cases": [
+    {
+      "name": "json parameters",
+      "op": "call",
+      "args": [
+        "chat.postMessage"
+      ],
+      "options": {
+        "channel": "C1",
+        "thread_ts": null,
+        "text": "日本語 <ok>",
+        "blocks": [
+          {
+            "text": "a"
+          }
+        ]
+      },
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "ts": "1.1"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/chat.postMessage",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {
+            "channel": "C1",
+            "text": "日本語 <ok>",
+            "blocks": [
+              {
+                "text": "a"
+              }
+            ]
+          },
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "ok": true,
+        "ts": "1.1"
+      }
+    },
+    {
+      "name": "form parameters",
+      "op": "call",
+      "args": [
+        "example.method"
+      ],
+      "options": {
+        "form": true,
+        "limit": 9,
+        "yes": true,
+        "no": false,
+        "query": "space / +",
+        "empty": "",
+        "absent": null
+      },
+      "responses": [
+        {
+          "body": {
+            "ok": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/example.method",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "limit=9&yes=True&no=False&query=space+%2F+%2B&empty=",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "ok": true
+      }
+    },
+    {
+      "name": "rate limits then success",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 429,
+          "headers": {
+            "Retry-After": "7"
+          }
+        },
+        {
+          "body": {
+            "ok": false,
+            "error": "ratelimited"
+          }
+        },
+        {
+          "body": {
+            "ok": true,
+            "user_id": "U1"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [
+        7,
+        2
+      ],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "ok": true,
+        "user_id": "U1"
+      }
+    },
+    {
+      "name": "rate limit default delay exhausted",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 429
+        },
+        {
+          "status": 429
+        },
+        {
+          "status": 429
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [
+        2,
+        2
+      ],
+      "skip_token": false,
+      "deadline": null,
+      "error": "auth.test: http_429"
+    },
+    {
+      "name": "body rate limit exhausted",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": false,
+            "error": "ratelimited"
+          }
+        },
+        {
+          "body": {
+            "ok": false,
+            "error": "ratelimited"
+          }
+        },
+        {
+          "body": {
+            "ok": false,
+            "error": "ratelimited"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [
+        2,
+        2
+      ],
+      "skip_token": false,
+      "deadline": null,
+      "error": "auth.test: ratelimited"
+    },
+    {
+      "name": "HTTP error",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 503
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "auth.test: http_503"
+    },
+    {
+      "name": "missing error code",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": false
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/auth.test",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {},
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "auth.test: None"
+    },
+    {
+      "name": "token required",
+      "op": "call",
+      "args": [
+        "auth.test"
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": true,
+      "deadline": null,
+      "error": "auth.test: no_token"
+    },
+    {
+      "name": "channel info",
+      "op": "channel_info",
+      "args": [
+        "C1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "channel": {
+              "id": "C1",
+              "is_private": true
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.info",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "id": "C1",
+        "is_private": true
+      }
+    },
+    {
+      "name": "user email",
+      "op": "user_email",
+      "args": [
+        "U1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "user": {
+              "profile": {
+                "email": "mock@example.test"
+              }
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/users.info",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "user=U1",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": "mock@example.test"
+    },
+    {
+      "name": "email without scope",
+      "op": "user_email",
+      "args": [
+        "U1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": false,
+            "error": "missing_scope"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/users.info",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "user=U1",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": null
+    },
+    {
+      "name": "members paging",
+      "op": "members",
+      "args": [
+        "C1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U1"
+            ],
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        },
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U2"
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&limit=500",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&limit=500&cursor=abc",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": [
+        "U1",
+        "U2"
+      ]
+    },
+    {
+      "name": "member cursor repeats",
+      "op": "is_member",
+      "args": [
+        "C1",
+        "U2"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U1"
+            ],
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        },
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U1"
+            ],
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 2,
+          "data": "channel=C1&limit=200",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 2,
+          "data": "channel=C1&limit=200&cursor=abc",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": 10,
+      "out": false
+    },
+    {
+      "name": "member on next page",
+      "op": "is_member",
+      "args": [
+        "C1",
+        "U2"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U1"
+            ],
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        },
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              "U2"
+            ],
+            "response_metadata": {
+              "next_cursor": "still-more"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&limit=200",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&limit=200&cursor=abc",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": true
+    },
+    {
+      "name": "expired member deadline",
+      "op": "is_member",
+      "args": [
+        "C1",
+        "U2"
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": false,
+      "deadline": -1,
+      "error": "Slack membership lookup deadline"
+    },
+    {
+      "name": "member deadline disables retry",
+      "op": "is_member",
+      "args": [
+        "C1",
+        "U2"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": false,
+            "error": "ratelimited"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.members",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 1,
+          "data": "channel=C1&limit=200",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": 1,
+      "error": "conversations.members: ratelimited"
+    },
+    {
+      "name": "humans paging and filters",
+      "op": "workspace_humans",
+      "args": [],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              {
+                "id": "USLACKBOT"
+              },
+              {
+                "id": "U1"
+              },
+              {
+                "id": "U3",
+                "is_bot": true
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        },
+        {
+          "body": {
+            "ok": true,
+            "members": [
+              {
+                "id": "U2"
+              },
+              {
+                "id": "U4",
+                "deleted": true
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": null
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/users.list",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "limit=200",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://slack.com/api/users.list",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "limit=200&cursor=abc",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": [
+        "U1",
+        "U2"
+      ]
+    },
+    {
+      "name": "history only one page",
+      "op": "history_since",
+      "args": [
+        "C1",
+        "3.4"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "messages": [
+              {
+                "text": "m"
+              }
+            ],
+            "has_more": true,
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.history",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&oldest=3.4&limit=100",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": [
+        {
+          "text": "m"
+        }
+      ]
+    },
+    {
+      "name": "replies only one page",
+      "op": "replies",
+      "args": [
+        "C1",
+        "3.4"
+      ],
+      "options": {
+        "limit": 50
+      },
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "messages": [
+              {
+                "text": "r"
+              }
+            ],
+            "has_more": true,
+            "response_metadata": {
+              "next_cursor": "abc"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.replies",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "channel=C1&ts=3.4&limit=50",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": [
+        {
+          "text": "r"
+        }
+      ]
+    },
+    {
+      "name": "reply page carries cursor and options",
+      "op": "replies_page",
+      "args": [
+        "C1",
+        "3.4"
+      ],
+      "options": {
+        "cursor": "abc",
+        "timeout": 3,
+        "retries": 0
+      },
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "response_metadata": {
+              "next_cursor": "def"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/conversations.replies",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 3,
+          "data": "channel=C1&ts=3.4&limit=100&cursor=abc",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "ok": true,
+        "response_metadata": {
+          "next_cursor": "def"
+        }
+      }
+    },
+    {
+      "name": "canvas",
+      "op": "canvas_content",
+      "args": [
+        "F1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "content": "## memo"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/canvases.getContent",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {
+            "canvas_id": "F1",
+            "content_type": "markdown"
+          },
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": "## memo"
+    },
+    {
+      "name": "canvas missing content",
+      "op": "canvas_content",
+      "args": [
+        "F1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/canvases.getContent",
+          "method": "POST",
+          "type": "application/json; charset=utf-8",
+          "timeout": 20,
+          "data": {
+            "canvas_id": "F1",
+            "content_type": "markdown"
+          },
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": ""
+    },
+    {
+      "name": "file info missing",
+      "op": "file_info",
+      "args": [
+        "F1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "file": null
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/files.info",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "file=F1",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {}
+    },
+    {
+      "name": "file meta",
+      "op": "file_meta",
+      "args": [
+        "F1"
+      ],
+      "options": {},
+      "responses": [
+        {
+          "body": {
+            "ok": true,
+            "file": {
+              "name": "test"
+            }
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://slack.com/api/files.info",
+          "method": "POST",
+          "type": "application/x-www-form-urlencoded",
+          "timeout": 20,
+          "data": "file=F1",
+          "ua": "Python-urllib/3.14",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": {
+        "name": "test"
+      }
+    },
+    {
+      "name": "download authenticated at exact cap",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "text": "data"
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": "data"
+    },
+    {
+      "name": "download token required",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": true,
+      "deadline": null,
+      "error": "download: no_token"
+    },
+    {
+      "name": "non Slack host",
+      "op": "download",
+      "args": [
+        "https://evil.example.test/x",
+        4
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: blocked_host"
+    },
+    {
+      "name": "suffix lookalike",
+      "op": "download",
+      "args": [
+        "https://slack.com.evil.example.test/x",
+        4
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: blocked_host"
+    },
+    {
+      "name": "insecure Slack URL",
+      "op": "download",
+      "args": [
+        "http://slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [],
+      "requests": [],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: blocked_host"
+    },
+    {
+      "name": "non Slack redirect",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://evil.example.test/steal"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: blocked_redirect"
+    },
+    {
+      "name": "Slack redirect",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "https://Grid.Slack.com./real"
+          }
+        },
+        {
+          "status": 307,
+          "headers": {
+            "Location": "//cdn.slack-files.com/file"
+          }
+        },
+        {
+          "status": 308,
+          "headers": {
+            "Location": "relative"
+          }
+        },
+        {
+          "text": "data"
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://Grid.Slack.com./real",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://cdn.slack-files.com/file",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://cdn.slack-files.com/relative",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "out": "data"
+    },
+    {
+      "name": "redirect limit",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/x"
+          }
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/x"
+          }
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/x"
+          }
+        },
+        {
+          "status": 302,
+          "headers": {
+            "Location": "/x"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        },
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: redirects"
+    },
+    {
+      "name": "HTML login",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "text": "<html>",
+          "headers": {
+            "Content-Type": "text/html; charset=utf-8"
+          }
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: html_response"
+    },
+    {
+      "name": "size cap",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "text": "excess"
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: too_large"
+    },
+    {
+      "name": "HTTP download failure",
+      "op": "download",
+      "args": [
+        "https://files.slack.com/x",
+        4
+      ],
+      "options": {},
+      "responses": [
+        {
+          "status": 404
+        }
+      ],
+      "requests": [
+        {
+          "url": "https://files.slack.com/x",
+          "method": "GET",
+          "type": "",
+          "timeout": 30,
+          "data": "",
+          "ua": "parataro/1.0",
+          "auth": "Bearer fixture-token"
+        }
+      ],
+      "delays": [],
+      "skip_token": false,
+      "deadline": null,
+      "error": "download: http_404"
+    }
+  ]
+}

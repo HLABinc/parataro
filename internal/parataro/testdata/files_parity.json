@@ -1,0 +1,605 @@
+{
+  "notes": "Python 3.14 python3 -I: fake parataro package, Slack I/O, UUID, clock, Path.unlink and result writes. Temp-only input files. Backend tests use v0.23.5 tools/credential_files.py with stubs for Hermes home/directory config, terminal scope, registry, provider media constants and skill exclusions; skip mount directory creation. $HOME is Hermes home, $TEMP its parent. UUID will be normalized.",
+  "fetch": [
+    {
+      "name": "other channel",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [
+          "COTHER"
+        ],
+        "url_private_download": "https://files.slack.com/x",
+        "shares": null
+      },
+      "allowed": [
+        "C1",
+        "D1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "not_shared_in_allowed_channels"
+      }
+    },
+    {
+      "name": "other private share",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [],
+        "url_private_download": "https://files.slack.com/x",
+        "groups": [],
+        "ims": [],
+        "shares": {
+          "private": {
+            "COTHER": [
+              {}
+            ]
+          }
+        }
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "not_shared_in_allowed_channels"
+      }
+    },
+    {
+      "name": "own IM share",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [],
+        "url_private_download": "https://files.slack.com/x",
+        "groups": [],
+        "ims": [
+          "D1"
+        ]
+      },
+      "allowed": [
+        "D1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/documents/doc_0123456789ab_report.pdf"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/documents/doc_0123456789ab_report.pdf",
+        "sandbox_path": "/root/.hermes/cache/documents/doc_0123456789ab_report.pdf",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3
+      }
+    },
+    {
+      "name": "group share",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [],
+        "url_private_download": "https://files.slack.com/x",
+        "groups": [
+          "G1"
+        ]
+      },
+      "allowed": [
+        "G1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/documents/doc_0123456789ab_report.pdf"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/documents/doc_0123456789ab_report.pdf",
+        "sandbox_path": "/root/.hermes/cache/documents/doc_0123456789ab_report.pdf",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3
+      }
+    },
+    {
+      "name": "private share and fallback URL",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [],
+        "url_private_download": null,
+        "shares": {
+          "private": {
+            "C1": []
+          }
+        },
+        "url_private": "https://files.slack.com/x?fallback=1"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x?fallback=1"
+      ],
+      "writes": [
+        "$HOME/cache/documents/doc_0123456789ab_report.pdf"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/documents/doc_0123456789ab_report.pdf",
+        "sandbox_path": "/root/.hermes/cache/documents/doc_0123456789ab_report.pdf",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3
+      }
+    },
+    {
+      "name": "declared cap",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 22020096,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "too_large",
+        "size": 22020096
+      }
+    },
+    {
+      "name": "declared cap string",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": "22020096",
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "too_large",
+        "size": 22020096
+      }
+    },
+    {
+      "name": "download cap",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": null,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": 20971521,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "too_large"
+      }
+    },
+    {
+      "name": "sanitize name",
+      "info": {
+        "id": "F1",
+        "name": "../../etc/passwd\u0000 .pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/documents/doc_0123456789ab_passwd .pdf"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/documents/doc_0123456789ab_passwd .pdf",
+        "sandbox_path": "/root/.hermes/cache/documents/doc_0123456789ab_passwd .pdf",
+        "name": "../../etc/passwd\u0000 .pdf",
+        "mimetype": "application/pdf",
+        "size": 3
+      }
+    },
+    {
+      "name": "image cache",
+      "info": {
+        "id": "F1",
+        "name": "p.PNG",
+        "mimetype": "image/png",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "png",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/images/img_0123456789ab.png"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/images/img_0123456789ab.png",
+        "sandbox_path": "/root/.hermes/cache/images/img_0123456789ab.png",
+        "name": "p.PNG",
+        "mimetype": "image/png",
+        "size": 3
+      }
+    },
+    {
+      "name": "dotfile image uses MIME",
+      "info": {
+        "id": "F1",
+        "name": ".png",
+        "mimetype": "image/jpeg",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/images/img_0123456789ab.jpg"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/images/img_0123456789ab.jpg",
+        "sandbox_path": "/root/.hermes/cache/images/img_0123456789ab.jpg",
+        "name": ".png",
+        "mimetype": "image/jpeg",
+        "size": 3
+      }
+    },
+    {
+      "name": "default name and type",
+      "info": {
+        "id": "F1",
+        "name": null,
+        "mimetype": null,
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [
+        "https://files.slack.com/x"
+      ],
+      "writes": [
+        "$HOME/cache/documents/doc_0123456789ab_file"
+      ],
+      "out": {
+        "ok": true,
+        "path": "$HOME/cache/documents/doc_0123456789ab_file",
+        "sandbox_path": "/root/.hermes/cache/documents/doc_0123456789ab_file",
+        "name": "file",
+        "mimetype": "",
+        "size": 3
+      }
+    },
+    {
+      "name": "missing download URL",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": null
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "no_download_url"
+      }
+    },
+    {
+      "name": "empty allowlist",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [],
+      "data": "pdf",
+      "length": null,
+      "info_error": null,
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "not_shared_in_allowed_channels"
+      }
+    },
+    {
+      "name": "Slack files.info error",
+      "info": {
+        "id": "F1",
+        "name": "report.pdf",
+        "mimetype": "application/pdf",
+        "size": 3,
+        "channels": [
+          "C1"
+        ],
+        "url_private_download": "https://files.slack.com/x"
+      },
+      "allowed": [
+        "C1"
+      ],
+      "data": "pdf",
+      "length": null,
+      "info_error": "missing_scope",
+      "requests": [],
+      "writes": [],
+      "out": {
+        "ok": false,
+        "error": "missing_scope"
+      }
+    }
+  ],
+  "attachments": [
+    {
+      "name": "object",
+      "urls": [
+        "/h/cache/documents/doc_a_x.pdf",
+        "https://files.slack.com/x",
+        "",
+        1,
+        null
+      ],
+      "out": [
+        "/h/cache/documents/doc_a_x.pdf"
+      ]
+    },
+    {
+      "name": "dict",
+      "urls": [
+        "/x"
+      ],
+      "out": [
+        "/x"
+      ]
+    },
+    {
+      "name": "missing",
+      "urls": null,
+      "out": []
+    },
+    {
+      "name": "nil",
+      "urls": null,
+      "out": []
+    }
+  ],
+  "cleanup": {
+    "paths": [
+      "$HOME/cache/documents/doc_1_a.pdf",
+      "$HOME/attachments/images/i.png",
+      "$HOME/SOUL.md",
+      "$HOME/cache/images/missing.png",
+      "$HOME/cache/documents/../../SOUL.md",
+      "$HOME/cache/images/outside-link",
+      "$HOME/cache/images/inside-link",
+      "$HOME/cache/documents/outside-dir/../home/SOUL.md",
+      "$TEMP/never_touch",
+      "not a path at all ///"
+    ],
+    "count": 3,
+    "unlinked": [
+      "$HOME/cache/documents/doc_1_a.pdf",
+      "$HOME/attachments/images/i.png",
+      "$HOME/cache/images/inside-link"
+    ]
+  },
+  "sweep": {
+    "out": {
+      "deleted": {
+        "documents": 1,
+        "images": 1,
+        "audio": 0,
+        "videos": 0,
+        "spillover": 1
+      },
+      "spillover_retention": {
+        "config_key": "sessions.retention_days",
+        "dedicated_key": null
+      }
+    },
+    "unlinked": [
+      "$HOME/cache/documents/doc_1_a.pdf",
+      "$HOME/cache/images/img_old.jpg",
+      "$HOME/cache/spillover/s.txt"
+    ]
+  },
+  "agents": [
+    {
+      "name": "fallback",
+      "backend": "",
+      "path": "$HOME/SOUL.md",
+      "out": "/root/.hermes/SOUL.md"
+    },
+    {
+      "name": "fallback outside",
+      "backend": "",
+      "path": "$TEMP/never_touch",
+      "out": "$TEMP/never_touch"
+    },
+    {
+      "name": "docker document_cache/note.txt",
+      "backend": "docker",
+      "path": "$HOME/document_cache/note.txt",
+      "out": "/root/.hermes/cache/documents/note.txt",
+      "base": ""
+    },
+    {
+      "name": "modal cache/images/img_old.jpg",
+      "backend": "modal",
+      "path": "$HOME/cache/images/img_old.jpg",
+      "out": "/root/.hermes/cache/images/img_old.jpg",
+      "base": ""
+    },
+    {
+      "name": "ssh cache/spillover/s.txt",
+      "backend": "ssh",
+      "path": "$HOME/cache/spillover/s.txt",
+      "out": "~/.hermes/cache/spillover/s.txt",
+      "base": ""
+    },
+    {
+      "name": "daytona attachments/images/i.png",
+      "backend": "daytona",
+      "path": "$HOME/attachments/images/i.png",
+      "out": "~/.hermes/attachments/images/i.png",
+      "base": ""
+    },
+    {
+      "name": "vercel_sandbox cache/images/img_old.jpg",
+      "backend": "vercel_sandbox",
+      "path": "$HOME/cache/images/img_old.jpg",
+      "out": "~/.hermes/cache/images/img_old.jpg",
+      "base": ""
+    },
+    {
+      "name": "local cache/images/img_old.jpg",
+      "backend": "local",
+      "path": "$HOME/cache/images/img_old.jpg",
+      "out": "$HOME/cache/images/img_old.jpg",
+      "base": ""
+    },
+    {
+      "name": "plugin cache/images/img_old.jpg",
+      "backend": "plugin",
+      "path": "$HOME/cache/images/img_old.jpg",
+      "out": "/custom/cache/images/img_old.jpg",
+      "base": "/custom"
+    },
+    {
+      "name": "unknown cache/images/img_old.jpg",
+      "backend": "unknown",
+      "path": "$HOME/cache/images/img_old.jpg",
+      "out": "$HOME/cache/images/img_old.jpg",
+      "base": ""
+    },
+    {
+      "name": "docker SOUL.md",
+      "backend": "docker",
+      "path": "$HOME/SOUL.md",
+      "out": "$HOME/SOUL.md",
+      "base": ""
+    }
+  ]
+}
