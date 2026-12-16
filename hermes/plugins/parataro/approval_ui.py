@@ -6,6 +6,7 @@ approval_actor.py)が、要求は「見せない」こと。そこでチャン�
 chat.postEphemeral に変える。1 対 1 DM では Hermes の既定のままにする。
 
 # shortcut: wraps private Slack adapter methods; if Hermes renames them, cards fall back to a normal thread post (still requester-only clickable).
+# shortcut: Hermes posts a command too long for the card to the thread publicly (base_exec_approval.send_full_command). Unreachable while the Docker sandbox has no host mounts (shell approvals are skipped; ours use short fixed text); wrap SlackAdapter.send_exec_approval before adding docker_volumes or another backend.
 """
 
 from __future__ import annotations
