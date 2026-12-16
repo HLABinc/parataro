@@ -84,6 +84,7 @@ func parse(args []string, lookupEnv func(string) (string, bool)) (command, error
 		}, "-t", "--time")
 	case boxproto.OpRm:
 		opts.boolean(&cmd.Force, "-f", "--force")
+		opts.boolean(new(bool), "-v", "--volumes") // guests have no volumes; rm always drops their disk
 	case boxproto.OpExec:
 		cmd.Exec = &boxproto.ExecSpec{}
 		process(&cmd.Exec.WorkingDir, &cmd.Exec.User, &cmd.Exec.Stdin, &cmd.Exec.Env)

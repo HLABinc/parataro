@@ -1,6 +1,6 @@
-# Hermes v0.23.5 Docker CLI compatibility
+# Hermes v1.0.5 Docker CLI compatibility
 
-Audited the v0.23.5 checkout using `find_docker`, `_docker_exe`, and `HERMES_DOCKER_BINARY`, including callers that pass the selected binary through wrappers. This counts **32 distinct argv families** (30 accepted, 2 intentionally rejected); equivalent invocations at multiple call sites are grouped. All 32 have parse cases in `internal/dockercli/parse_test.go`. In the table, `CID` is a container ID/name, `IMG` an image reference, and brackets mark optional arguments. The `\t` in formats is a literal tab in one argv word.
+Audited the v1.0.5 checkout (Docker code lives in `terminal_backends/`) using `find_docker`, `_docker_exe`, and `HERMES_DOCKER_BINARY`, including callers that pass the selected binary through wrappers. This counts **35 distinct argv families** (33 accepted, 2 intentionally rejected); equivalent invocations at multiple call sites are grouped. All 35 have parse cases in `internal/dockercli/parse_test.go`. In the table, `CID` is a container ID/name, `IMG` an image reference, and brackets mark optional arguments. The `\t` in formats is a literal tab in one argv word.
 
 | # | argv after the executable | Caller and observed output contract |
 |---|---|---|
@@ -33,9 +33,12 @@ Audited the v0.23.5 checkout using `find_docker`, `_docker_exe`, and `HERMES_DOC
 | 27 | `inspect -f '{{.State.Running}}' CID` | `tools/bot_desktop/sandbox_host.py:marker_sandbox_alive`: exit 0 and exact stripped `true`. |
 | 28 | `start CID` | `docker.py:_start_container`: only success/failure/timeout; stdout ignored. |
 | 29 | `stop -t 10 CID` | `docker.py:cleanup/stop_idle`: captures output but doesn't parse it or check exit; logs invocation exceptions/timeouts. |
-| 30 | `rm -f CID_OR_NAME` | `docker.py`: cleanup, failed spawn, rejected reuse. Ownership throwaway timeout also removes by name. Doesn't parse output. |
-| 31 | `rm CID` | Orphan reaper counts exit 0 and logs stderr on failure. Requires non-forced remove to refuse running containers. Storage probe cleanup also uses this shape and ignores output/status. |
+| 30 | `rm -f -v CID_OR_NAME` | `docker.py`: cleanup, failed spawn, rejected reuse. Ownership throwaway timeout also removes by name. Doesn't parse output. |
+| 31 | `rm -v CID` | Orphan reaper counts exit 0 and logs stderr on failure. Requires non-forced remove to refuse running containers. Storage probe cleanup also uses this shape and ignores output/status. |
 | 32 | `create --storage-opt size=1m hello-world` | **Unreachable with `Driver=roomette`; rejected.** `docker.py:_storage_opt_supported` uses exit 0 and cleans up the ID from stdout via #31; nonzero with `storage` in stderr is a definitive negative. |
+| 33 | `ps -a --filter label=hermes-agent=1 --filter label=hermes-workspace=WORKSPACE --format '{{.ID}}'` | `docker.py:remove_workspace_containers`: one ID per line, then #30. |
+| 34 | `inspect --format '{{json .Mounts}}' CID` | `docker.py:_cwd_bind_refusal`: JSON array of mounts, read when reusing a container. |
+| 35 | `exec CID bash -c SCRIPT` | `docker.py:_kill_process`: kills the process group recorded by the `record_exec_group` wrapper that #09-#11 scripts now carry (pidfile in guest `/tmp`). No `-w`, `-i` or `-e`. |
 
 `SAFE_ENV` = `-e PATH=/usr/sbin:/usr/bin:/sbin:/bin -e LD_PRELOAD= -e LD_LIBRARY_PATH= -w /`.
 

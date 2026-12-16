@@ -16,7 +16,7 @@ const (
 
 func TestHermesArgv(t *testing.T) {
 	// Row numbers correspond to cmd/parataro-box/COMPAT.md. Payload words are
-	// representative; the wrappers and Docker flag order are from v0.23.5.
+	// representative; the wrappers and Docker flag order are from v1.0.5.
 	safeEnv := []string{"-e", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "-e", "LD_PRELOAD=", "-e", "LD_LIBRARY_PATH=", "-w", "/"}
 	throwaway := append([]string{"run", "--rm", "-i", "--pull", "never", "--network", "none", "--user", "0:0",
 		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
@@ -111,13 +111,21 @@ func TestHermesArgv(t *testing.T) {
 			targets(cid)(t, c)
 			checkEqual(t, c.Timeout, 10)
 		}},
-		{"30 rm force", "rm", "", []string{"rm", "-f", "hermes-01234567"}, func(t *testing.T, c command) {
+		{"30 rm force", "rm", "", []string{"rm", "-f", "-v", "hermes-01234567"}, func(t *testing.T, c command) {
 			targets("hermes-01234567")(t, c)
 			checkEqual(t, c.Force, true)
 		}},
-		{"31 rm plain", "rm", "", []string{"rm", cid}, func(t *testing.T, c command) {
+		{"31 rm plain", "rm", "", []string{"rm", "-v", cid}, func(t *testing.T, c command) {
 			targets(cid)(t, c)
 			checkEqual(t, c.Force, false)
+		}},
+		{"33 ps workspace", "ps", "{{.ID}}", []string{"ps", "-a", "--filter", filters[0], "--filter", "label=hermes-workspace=0123456789abcdef", "--format", "{{.ID}}"},
+			psSpec(true, false, filters[0], "label=hermes-workspace=0123456789abcdef")},
+		{"34 inspect mounts", "inspect", "{{json .Mounts}}", []string{"inspect", "--format", "{{json .Mounts}}", cid}, targets(cid)},
+		{"35 exec kill", "exec", "", []string{"exec", cid, "bash", "-c", "kill -TERM -- -42"}, func(t *testing.T, c command) {
+			if c.Exec == nil || c.Exec.WorkingDir != "" || c.Exec.Stdin {
+				t.Fatalf("exec = %+v", c.Exec)
+			}
 		}},
 		{"32 create storage-opt", "", "", []string{"create", "--storage-opt", "size=1m", "hello-world"}, nil},
 	}

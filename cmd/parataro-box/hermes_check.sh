@@ -1,7 +1,7 @@
 #!/bin/sh
 # Integration checklist (notes only; this script does not start anything).
 #
-# 1. Use a disposable gateway, Hermes v0.23.5 home and boxd instance. Point
+# 1. Use a disposable gateway, Hermes v1.0.5 home and boxd instance. Point
 #    HERMES_DOCKER_BINARY at the built parataro-box and PARATARO_BOX_SOCKET at
 #    the isolated boxd Unix socket. Do not use production home or containers.
 #    Select backend docker and set docker_image to the installed ext4 tag.
