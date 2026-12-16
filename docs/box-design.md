@@ -6,7 +6,7 @@ gateway をコンテナで動かし、シェル用サンドボックスを docke
 
 | サービス | イメージ | ネットワーク | 役割 |
 |---|---|---|---|
-| gateway | `docker/gateway/Dockerfile`(`nousresearch/hermes-agent:v0.23.5@sha256:bc79a80f…` 派生) | `parataro-gw` | Hermes gateway。`HERMES_DOCKER_BINARY=/usr/local/bin/parataro-box`。モデル中継 `127.0.0.1:20100` |
+| gateway | `docker/gateway/Dockerfile`(`nousresearch/hermes-agent:v1.0.5@sha256:26b50375…` 派生) | `parataro-gw` | Hermes gateway。`HERMES_DOCKER_BINARY=/usr/local/bin/parataro-box`。モデル中継 `127.0.0.1:20100` |
 | boxd | `docker/boxd/Dockerfile` | `parataro-box`(唯一) | 会話ごとの unkernel ゲスト。非 root、特権なし、TCP 待受なし |
 | google-token | `docker/google-token/Dockerfile`(Go) | `parataro-box`(alias `google-token`) | `GET /token` だけ。SA 鍵は RO |
 | monitor | `docker/monitor/Dockerfile`(Go) | `parataro-gw` | home を RO で見て異常を ops チャンネルへ |
@@ -51,9 +51,9 @@ gateway は `parataro-box` 網に入らない。ゲストの通信は boxd コ�
 - 接続が切れたら agent はそのプロセスグループを SIGKILL。Hermes がタイムアウトで parataro-box を kill すると連鎖して止まる。
 - `exec` の終了は `FrameExit`(int32)。agent/ゲストが消えたら boxd が `FrameError` → parataro-box は 126 で終わる。存在しないコンテナは `Response.NotFound` → `Error: No such container: X` を stderr、終了 1(Hermes の再作成判定が拾う)。
 
-## parataro-box が受ける docker CLI(Hermes v0.23.5)
+## parataro-box が受ける docker CLI(Hermes v1.0.5)
 
-`version`、`info --format`、`image inspect IMG --format`、`run`(`-d`/`--rm`/`-i`、`--init`、`--name`、`--label`、`-w`、`-e KEY`(値は自分の環境から)、`--cap-add/--cap-drop`、`--security-opt`、`--tmpfs`、`--user`、`--cpus`、`--memory`、`--pids-limit`、`--shm-size`、`--network`、`-v SRC:DST[:ro]`、`--mount type=bind,...`、`--add-host`、`--pull never`、`--entrypoint`)、`exec`(`-w`、`-i`、`-u`、`-e KEY`)、`ps`(`-a`、`-q`、`--filter`、`--format`)、`inspect`(`--format` と JSON)、`start`、`stop -t`、`rm`(`-f`)、`pull`(イメージがあれば成功)。`--format` は Go の text/template をそのまま使う。知らないフラグ・マウント種別・`--privileged`・`--device`・`--pid/--ipc/--network host` はエラー(終了 125)。シェルの本文は見ない。
+`version`、`info --format`、`image inspect IMG --format`、`run`(`-d`/`--rm`/`-i`、`--init`、`--name`、`--label`、`-w`、`-e KEY`(値は自分の環境から)、`--cap-add/--cap-drop`、`--security-opt`、`--tmpfs`、`--user`、`--cpus`、`--memory`、`--pids-limit`、`--shm-size`、`--network`、`-v SRC:DST[:ro]`、`--mount type=bind,...`、`--add-host`、`--pull never`、`--entrypoint`)、`exec`(`-w`、`-i`、`-u`、`-e KEY`)、`ps`(`-a`、`-q`、`--filter`、`--format`)、`inspect`(`--format` と JSON)、`start`、`stop -t`、`rm`(`-f`、`-v` は無視)、`pull`(イメージがあれば成功)。`--format` は Go の text/template をそのまま使う。知らないフラグ・マウント種別・`--privileged`・`--device`・`--pid/--ipc/--network host` はエラー(終了 125)。シェルの本文は見ない。
 
 ## 資源と寿命
 

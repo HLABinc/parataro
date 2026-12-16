@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # parataro の gateway。Hermes 本体は固定 digest の公式イメージをそのまま使い、上に
 # parataro-box・同梱ドキュメント・固定版 google-meet・日本語フォント・モデル中継を足す。
-ARG HERMES_IMAGE=nousresearch/hermes-agent:v0.23.5@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+ARG HERMES_IMAGE=nousresearch/hermes-agent:v1.0.5@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a
 
 FROM golang:1.27.5-trixie AS box
 WORKDIR /src

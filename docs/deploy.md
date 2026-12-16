@@ -6,7 +6,7 @@
 
 | サービス | イメージ | 中身 |
 |---|---|---|
-| gateway | `docker/gateway/Dockerfile` | Hermes v0.23.5(digest 固定)+ parataro-box + 同梱ドキュメント + 固定版 google-meet + Noto CJK + モデル中継(socat) |
+| gateway | `docker/gateway/Dockerfile` | Hermes v1.0.5(digest 固定)+ parataro-box + 同梱ドキュメント + 固定版 google-meet + Noto CJK + モデル中継(socat) |
 | boxd | `docker/boxd/Dockerfile` | 会話ごとの roomette ゲスト。TCP 待受なし |
 | google-token | `docker/google-token/Dockerfile` | `GET /token` だけ。SA 鍵は secrets から RO |
 | monitor | `docker/monitor/Dockerfile` | home を RO で見て ops へ |
