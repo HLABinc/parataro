@@ -63,6 +63,6 @@ gateway は `parataro-box` 網に入らない。ゲストの通信は boxd コ�
 
 ## 移行
 
-`deploy/deploy.sh`(ask_bot の `releases/<sha>/deploy.sh` の流儀): 進行中の会話・Meet・cron 実行が無いことを確認 → 旧を止める → 状態を WAL ごと tar → 新を `compose up -d --no-build` → healthy 待ち → 失敗なら ERR trap で戻す。Mac の初回だけ `deploy/migrate-mac.sh` が `run/home` から `$PARATARO_DATA/home` へ必要なものだけをコピーする(元は残す)。
+`deploy/deploy.sh`(ask_bot の `releases/<sha>/deploy.sh` の流儀): 進行中の会話・Meet・cron 実行が無いことを確認 → 旧を止める → 状態を WAL ごと tar → 新を `compose up -d --no-build` → healthy 待ち → 失敗なら ERR trap で戻す。Mac の初回移行は 2026-12-13 に済んだ。
 
 - 起動に失敗したゲストの調査: boxd に `BOXD_DEBUG_CONSOLE=1` を渡すと、ゲストのコンソールが boxd の stderr に出る。

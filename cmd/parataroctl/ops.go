@@ -128,7 +128,7 @@ func allowlist(home string, stdout io.Writer) error {
 	return nil
 }
 
-// meetPinned reports the fixed google-meet install that bin/parataro setup_meet requires.
+// meetPinned reports the fixed google-meet install baked into the gateway image.
 func meetPinned(plugins, sha string) bool {
 	raw, err := os.ReadFile(filepath.Join(plugins, ".install-metadata.json"))
 	if err != nil {

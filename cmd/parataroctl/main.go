@@ -1,5 +1,4 @@
-// parataroctl is parataro's ops helper in Go, replacing bin/status.py and the
-// inline shell+python parts of bin/parataro: status, allowlist, meet-pinned (stop/resume stay in bin/parataro).
+// parataroctl is parataro's ops helper: status, allowlist, meet-pinned.
 package main
 
 import (
@@ -45,7 +44,7 @@ func run(args []string, stdout io.Writer) int {
 			case strings.HasPrefix(rest[i], "--"):
 				return usage()
 			default:
-				hermes = rest[i] // positional form, how bin/parataro calls status.py today
+				hermes = rest[i] // positional form
 			}
 		}
 		return runStatus(home, hermes, stdout)

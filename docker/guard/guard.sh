@@ -1,7 +1,7 @@
 #!/bin/sh
 # parataro-box 網(br-parataro-box)からの出口制限を掛け続ける。
 # 冪等。Docker の再起動や VM の再起動でチェーンが作り直されるので、既定 60 秒ごとに掛け直す。
-# 設計: docs/box-design.md の「ネットワーク」。bin/parataro の guard と同じ規則。
+# 設計: docs/box-design.md の「ネットワーク」。
 set -eu
 
 SUBNET=${GUARD_SUBNET:-172.31.250.0/24}

@@ -39,7 +39,7 @@ COPY hermes/home/skills /opt/parataro/home/skills
 COPY hermes/plugins/parataro /opt/parataro/home/plugins/parataro
 COPY hermes/hooks/parataro-reactions /opt/parataro/home/hooks/parataro-reactions
 
-# google-meet は bin/parataro setup_meet と同じ固定版を入れ、同じパッチを当てる。
+# google-meet は固定版を入れ、meet-patch を当てる。
 # パッチを当てないと register() が「Hermes 本体に同梱の google_meet がある」で早期 return し、
 # hermes meet も道具も生えない。パッチ後のファイルは hermes 所有のままにする(読めなくなるため)。
 RUN chown -R 10000:10000 /opt/parataro/home \
@@ -76,6 +76,6 @@ ENV HERMES_DOCKER_BINARY=/usr/local/bin/parataro-box \
     PARATARO_CONTENT_DIR=/opt/parataro/home \
     TZ=Asia/Tokyo
 
-# 起動の既定は bin/parataro start と同じ gateway 実行。--no-supervise で
+# 起動の既定は gateway 実行。--no-supervise で
 # コンテナの寿命 = gateway の寿命にする(再起動は compose の restart が持つ)。
 CMD ["gateway", "run", "--accept-hooks", "--no-supervise"]

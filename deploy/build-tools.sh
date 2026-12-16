@@ -1,5 +1,5 @@
 #!/bin/sh
-# 補助の道具(bin/parataro が使う Go 製ツール)をホスト向けに out/bin へ組む。
+# 補助の道具(Go 製。launchd の lake-tunnel など)をホスト向けに out/bin へ組む。
 #   deploy/build-tools.sh
 # go は $GO、無ければ PATH の go。どちらも無ければ docker の golang イメージで組む。
 set -eu
