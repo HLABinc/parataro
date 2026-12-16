@@ -14,6 +14,7 @@ set -eu
 BACKUP=${1:-}
 DATA=$(data_dir)
 TS=$(date -u +%Y%m%dT%H%M%SZ)
+FROM=${ROLLBACK_TAG:-prev}  # deploy.sh だけが渡す(同じ版の入れ直しで失敗したときは今のタグ)
 docker_check
 
 case "$BACKUP" in
@@ -23,11 +24,11 @@ case "$BACKUP" in
     *) die "控えは home-<UTC>.tgz です: $BACKUP" ;;
 esac
 for svc in $SERVICES; do
-    docker_cmd image inspect "parataro-dev/$svc:prev" >/dev/null 2>&1 || die "parataro-dev/$svc:prev がありません"
+    docker_cmd image inspect "parataro-dev/$svc:$FROM" >/dev/null 2>&1 || die "parataro-dev/$svc:$FROM がありません"
 done
 
 compose stop
-for svc in $SERVICES; do docker_cmd tag "parataro-dev/$svc:prev" "parataro-dev/$svc:$TAG"; done
+for svc in $SERVICES; do docker_cmd tag "parataro-dev/$svc:$FROM" "parataro-dev/$svc:$TAG"; done
 
 if [ -n "$BACKUP" ]; then
     new=$DATA/.restore-$TS

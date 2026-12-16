@@ -43,7 +43,7 @@ df -h /System/Volumes/Data && colima ssh -- df -h /var/lib
 # 1. イメージを組む(sandbox-rootfs → 各サービス。compose は組まない)
 deploy/build.sh
 
-# 2. 切り替え(gateway 停止 → WAL ごと tar → up → healthy 待ち。失敗したら直前のイメージと控えに戻す)
+# 2. 切り替え(gateway 停止 → WAL ごと tar → up → healthy と Slack 接続待ち。失敗したら直前のイメージと控えに戻す)
 deploy/deploy.sh --dry-run
 deploy/deploy.sh
 ```
@@ -52,10 +52,11 @@ deploy/deploy.sh
 
 1. 事前確認: 動いている会話(`gateway_state.json` の `active_work`)・Meet(`workspace/meetings/.active.json`)・
    イメージの有無・`$PARATARO_DATA/home/.env` の有無。
-2. 動いているコンテナのイメージを `:prev` に控え、gateway を止める。
+2. 動いているコンテナのイメージを `:prev` に控え、gateway を止める。5つのうち1つでもコンテナが無ければ始めない。
+   全部同じ版の入れ直しなら `:prev` は変えず、失敗しても版は戻さない。
 3. `$PARATARO_DATA/backups/home-<UTC>.tgz` に home を WAL ごと tar。
 4. `docker compose up -d --no-build`。
-5. gateway が healthy になるまで最大 240 秒待つ。失敗したら `deploy/rollback-mac.sh <3の控え>` で戻す。
+5. gateway が healthy になり、`monitor once` が Slack 接続を確認するまで最大 240 秒待つ。失敗したら `deploy/rollback-mac.sh <3の控え>` で戻す。
 
 戻すとき:
 

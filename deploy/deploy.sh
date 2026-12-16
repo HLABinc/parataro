@@ -4,7 +4,7 @@
 #   2. 今のイメージを :prev に控え、gateway を止める
 #   3. WAL ごと tar で控える
 #   4. compose up -d --no-build
-#   5. healthy を待つ。失敗したら終了時に停止する(Mac は rollback-mac.sh で直前のイメージと控えに戻す)
+#   5. gateway が healthy になり、Slack につながるのを待つ。失敗したら終了時に停止する(Mac は rollback-mac.sh で直前のイメージと控えに戻す)
 #
 #   deploy/deploy.sh --dry-run   何をするかだけ出す
 set -eu
@@ -26,6 +26,7 @@ TS=$(date -u +%Y%m%dT%H%M%SZ)
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-240}
 stopped_old=0
 BACKUP=
+ROLLBACK_TAG=prev
 
 say() { echo "deploy: $*"; }
 
@@ -34,7 +35,7 @@ rollback() {
     say "失敗したので戻します"
     compose stop >/dev/null 2>&1 || true
     if [ "$PLATFORM" = mac ]; then
-        "$DEPLOY_ROOT/deploy/rollback-mac.sh" $BACKUP || say "rollback も失敗しました。docs/deploy.md の「戻すとき」を見てください"
+        ROLLBACK_TAG=$ROLLBACK_TAG "$DEPLOY_ROOT/deploy/rollback-mac.sh" $BACKUP || say "rollback も失敗しました。docs/deploy.md の「戻すとき」を見てください"
     else
         say "NAS 側を停止しました。docs/deploy.md のロールバック手順を参照してください"
     fi
@@ -85,6 +86,7 @@ if [ "$PLATFORM" = nas ] && [ "$DRY" = 1 ]; then
     up show_docker
     with_compose show_docker ps -q gateway
     show_docker inspect --format "$health_format" '<gateway container ID>'
+    with_compose show_docker exec -T monitor /monitor once
     with_compose show_docker ps
     exit 0
 fi
@@ -152,12 +154,12 @@ remember_prev() {  # 1つでも変わるときだけ全部を控える(同じ版
     tags=
     for svc in $SERVICES; do
         cid=$(compose ps -aq "$svc")
-        [ -n "$cid" ] || continue
+        [ -n "$cid" ] || die "$svc のコンテナがありません。戻せないので切り替えません(docker compose up -d --no-build で先に揃える)"
         old=$(docker_cmd inspect --format '{{.Image}}' "$cid")
         [ "$old" = "$(docker_cmd image inspect --format '{{.Id}}' "parataro-dev/$svc:$TAG")" ] || changed=1
         tags="$tags $svc=$old"
     done
-    [ "$changed" = 1 ] || return 0
+    if [ "$changed" = 0 ]; then ROLLBACK_TAG=$TAG; return 0; fi  # 同じ版なので、失敗しても版は戻さない
     for t in $tags; do docker_cmd tag "${t#*=}" "parataro-dev/${t%%=*}:prev"; done
 }
 if [ "$PLATFORM" = mac ]; then remember_prev; fi
@@ -176,16 +178,18 @@ say "compose up -d --no-build"
 up docker_cmd
 
 # --- 5. healthy を待つ -------------------------------------------------------
-say "healthy を待ちます(最大 ${HEALTH_TIMEOUT}s)"
+say "healthy と Slack 接続を待ちます(最大 ${HEALTH_TIMEOUT}s)"
 i=0
+ready=0
 while [ "$i" -lt "$HEALTH_TIMEOUT" ]; do
     state=$(docker_cmd inspect --format "$health_format" \
         "$(compose ps -q gateway)" 2>/dev/null || echo missing)
-    [ "$state" = healthy ] && break
+    # gateway の healthy はプロセスの有無だけ。Slack 接続と鼓動は monitor が見る。
+    if [ "$state" = healthy ] && compose exec -T monitor /monitor once </dev/null >/dev/null 2>&1; then ready=1; break; fi
     sleep 3
     i=$((i + 3))
 done
-[ "$state" = healthy ] || die "gateway が healthy になりません(state=$state)。docker compose logs gateway を見てください"
+[ "$ready" = 1 ] || die "gateway が使える状態になりません(state=${state}。healthy なら Slack 未接続か鼓動切れ)。docker compose logs gateway を見てください"
 
 stopped_old=0
 trap - EXIT
