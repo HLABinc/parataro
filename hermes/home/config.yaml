@@ -1,5 +1,5 @@
-# parataro 試験版の Hermes 設定。HERMES_HOME=run/home で動かす(普段の ~/.hermes とは別)。
-# 秘密情報は run/home/.env に置く(bin/parataro setup がプロジェクトの .env から作る)。
+# parataro 試験版の Hermes 設定。HERMES_HOME=$PARATARO_DATA/home で動かす(普段の ~/.hermes とは別)。
+# 秘密情報は $HERMES_HOME/.env に置く(docs/deploy.md)。
 
 _config_version: 54
 
@@ -12,7 +12,7 @@ model:
 
 timezone: "Asia/Tokyo"
 
-# Slack に出す定型文は日本語(bundled ja.yaml + run/home/locales/ja.yaml の parataro 上書き)
+# Slack に出す定型文は日本語(bundled ja.yaml + $HERMES_HOME/locales/ja.yaml の parataro 上書き)
 display:
   language: ja
 
@@ -53,7 +53,7 @@ platform_toolsets:
 known_plugin_toolsets:
   cron: [google_meet]  # プラグインの道具は一覧に書いても既定で混ざるため、cron では明示的に外す
 
-# シェルは会話ごとの使い捨て Docker コンテナ。イメージは bin/parataro sandbox が作る。
+# シェルは会話ごとの使い捨て Docker コンテナ。イメージは docker/sandbox-rootfs/build.sh が作る。
 # ホストのパスは一切マウントしないので、Hermes は隔離された箱として扱う。
 terminal:
   backend: docker
@@ -82,6 +82,11 @@ thread_sessions_per_user: true
 plugins:
   enabled: [parataro, google-meet]  # 同梱の旧版は有効にしない。旧名は将来の別名なので disabled に入れない
   hook_callback_timeout: 60
+  auto_apply: false                          # v1.0 から既定が true。版は固定しているので勝手に更新させない
+
+# v1.0 は起動時に既定のプラグイン(hermes-mobile-app-connector)を取ってきて有効にする。必要なものはイメージに入れる。
+security:
+  allow_lazy_installs: false
 
 cron:
   max_parallel_jobs: 4
