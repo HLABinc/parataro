@@ -5,7 +5,7 @@ set -eu
 
 DEPLOY_ROOT=${DEPLOY_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 PLATFORM=${PARATARO_PLATFORM:-mac}
-PROD=${PARATARO_PROD:-/Users/itteam/Projects/parataro}
+SERVICES='gateway boxd google-token monitor guard'
 TAG=${PARATARO_TAG:-dev}
 if [ -f "$DEPLOY_ROOT/.env" ]; then ENV_FILE=$DEPLOY_ROOT/.env; else ENV_FILE=/dev/null; fi
 DOCKER=docker
@@ -91,24 +91,6 @@ in_data_host() {  # $PARATARO_DATA を持つ機械の上で1コマンド実行�
         sudo sh -c "$1"
     else
         colima ssh -- sudo sh -c "$1"
-    fi
-}
-
-in_data_host_stream() {  # 標準入力の tar を $1 へ展開する
-    if [ "$PLATFORM" = nas ]; then
-        sudo tar -xf - -C "$1"
-    else
-        colima ssh -- sudo tar -xf - -C "$1"
-    fi
-}
-
-run_data_script() {  # スクリプトを標準入力で渡して実行する。残りの引数は $1.. として渡る
-    script=$1
-    shift
-    if [ "$PLATFORM" = nas ]; then
-        sudo sh -s -- "$@" < "$script"
-    else
-        colima ssh -- sudo sh -s -- "$@" < "$script"
     fi
 }
 

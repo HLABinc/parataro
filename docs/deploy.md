@@ -43,12 +43,7 @@ df -h /System/Volumes/Data && colima ssh -- df -h /var/lib
 # 1. イメージを組む(sandbox-rootfs → 各サービス。compose は組まない)
 deploy/build.sh
 
-# 2. 初回だけ: run/home → VM の $PARATARO_DATA/home へ必要なものだけ写す
-deploy/migrate-mac.sh --dry-run     # 何を写すか確認
-#   動いている gateway(PID 17987 を含む)があれば拒否する。止めてから:
-deploy/migrate-mac.sh
-
-# 3. 切り替え(旧 gateway 停止 → WAL ごと tar → up → healthy 待ち。失敗したら旧を起動し直す)
+# 2. 切り替え(gateway 停止 → WAL ごと tar → up → healthy 待ち。失敗したら直前のイメージと控えに戻す)
 deploy/deploy.sh --dry-run
 deploy/deploy.sh
 ```
@@ -57,17 +52,21 @@ deploy/deploy.sh
 
 1. 事前確認: 動いている会話(`gateway_state.json` の `active_work`)・Meet(`workspace/meetings/.active.json`)・
    イメージの有無・`$PARATARO_DATA/home/.env` の有無。
-2. 旧 gateway(`run/home/gateway.pid`、無ければ `pgrep -f 'gateway run --accept-hooks'`)を SIGTERM → 30 秒待ち → KILL。
+2. 動いているコンテナのイメージを `:prev` に控え、gateway を止める。
 3. `$PARATARO_DATA/backups/home-<UTC>.tgz` に home を WAL ごと tar。
 4. `docker compose up -d --no-build`。
-5. gateway が healthy になるまで最大 240 秒待つ。失敗したら compose を止め、`deploy/rollback-mac.sh` で
-   ホスト gateway を `bin/parataro start` で起動し直す(ERR trap)。
+5. gateway が healthy になるまで最大 240 秒待つ。失敗したら `deploy/rollback-mac.sh <3の控え>` で戻す。
 
 戻すとき:
 
 ```sh
-deploy/rollback-mac.sh     # compose を止め、$PARATARO_PROD で bin/parataro start(nohup, run/gateway.log)
+deploy/rollback-mac.sh                    # 直前のイメージ(:prev)へ。会話データは今のまま
+colima ssh -- sudo ls /var/lib/parataro/backups
+deploy/rollback-mac.sh home-<UTC>.tgz     # home も控えへ。Hermes の版を戻すときはこちら
 ```
+
+home を戻すと控えより後の会話は見えなくなる(直前の home は `home.failed-<UTC>` に残る)。
+ホストで直接動かす旧構成(`run/home`)は 2026-12-16 に片付けた。旧構成へは戻せない。
 
 ## 検証コマンド
 
@@ -295,13 +294,6 @@ NAS 内で前のリリースに戻すだけなら、Mac は起動せず、NAS �
   順序が命。
 - **`$HERMES_HOME` のパスは boxd と完全に同じ**。Hermes が `-v <home>/cache/...` で渡す元を boxd が開くため。
 - `boxd` の作業領域(ゲストの差分)はコンテナの中。再起動で消える(会話ごとの使い捨てなので消えてよい)。
-
-## このリポジトリの config.yaml について(報告)
-
-移行スクリプトは**写した先の** `config.yaml` の `terminal.docker_extra_args` を
-`["--network", "parataro-net"]` → `["--network", "parataro-box"]` に直す。リポジトリ側は Mac のホスト実行用の
-ままにしている(boxd が受け付ける網名は `parataro-box`)。ホスト実行をやめるなら、リポジトリ側も
-`parataro-box` に寄せてよい(そのときは bin/parataro guard の `parataro-net` も一緒に直す)。
 
 ## 既知の未解決
 

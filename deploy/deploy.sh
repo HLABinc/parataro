@@ -1,10 +1,10 @@
 #!/bin/sh
 # 切り替え。ask bot の releases/<sha>/deploy.sh と同じ流儀。
 #   1. 事前確認(動いている会話・Meet・定期実行が無い、イメージがある、ディスクがある)
-#   2. 旧 gateway を止める
+#   2. 今のイメージを :prev に控え、gateway を止める
 #   3. WAL ごと tar で控える
 #   4. compose up -d --no-build
-#   5. healthy を待つ。失敗したら終了時に停止する(Mac は旧ホスト gateway を起動し直す)
+#   5. healthy を待つ。失敗したら終了時に停止する(Mac は rollback-mac.sh で直前のイメージと控えに戻す)
 #
 #   deploy/deploy.sh --dry-run   何をするかだけ出す
 set -eu
@@ -25,6 +25,7 @@ BACKUPS=$DATA/backups
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-240}
 stopped_old=0
+BACKUP=
 
 say() { echo "deploy: $*"; }
 
@@ -32,8 +33,8 @@ rollback() {
     [ "$DRY" = 1 ] && return 0
     say "失敗したので戻します"
     compose stop >/dev/null 2>&1 || true
-    if [ "$PLATFORM" = mac ] && [ -x "$DEPLOY_ROOT/deploy/rollback-mac.sh" ]; then
-        "$DEPLOY_ROOT/deploy/rollback-mac.sh" || say "rollback も失敗しました。手で bin/parataro start を流してください"
+    if [ "$PLATFORM" = mac ]; then
+        "$DEPLOY_ROOT/deploy/rollback-mac.sh" $BACKUP || say "rollback も失敗しました。docs/deploy.md の「戻すとき」を見てください"
     else
         say "NAS 側を停止しました。docs/deploy.md のロールバック手順を参照してください"
     fi
@@ -104,12 +105,12 @@ $images
 EOF
     [ -s "$HOME_DIR/.env" ] && [ -s "$HOME_DIR/config.yaml" ] || die "$HOME_DIR に .env と config.yaml が必要です(docs/deploy.md)"
 else
-    for svc in gateway boxd google-token monitor guard; do
+    for svc in $SERVICES; do
         image=$(compose config --images 2>/dev/null | grep -m1 "^parataro-dev/$svc:" || true)
         [ -n "$image" ] || continue
         docker_cmd image inspect "$image" >/dev/null 2>&1 || die "$image がありません。先に deploy/build.sh"
     done
-    [ -n "$(read_data_file "$HOME_DIR/.env")" ] || die "$HOME_DIR/.env がありません。先に deploy/migrate-mac.sh"
+    [ -n "$(read_data_file "$HOME_DIR/.env")" ] || die "$HOME_DIR/.env がありません。docs/deploy.md を見てください"
     [ -f "$HOME_DIR/config.yaml" ] || [ -n "$(read_data_file "$HOME_DIR/config.yaml")" ] || die "$HOME_DIR/config.yaml がありません"
 fi
 
@@ -129,7 +130,7 @@ assert_idle() {
         esac
     done
 }
-if [ "$PLATFORM" = nas ]; then assert_idle "$HOME_DIR"; else assert_idle "$PROD/run/home" "$HOME_DIR"; fi
+assert_idle "$HOME_DIR"
 
 # 控えの tar が入る空きがあるか(旧を止めてから tar で落ちるのを避ける)。home の2倍を要求する。
 need_kib=$(in_data_host "du -sk '$HOME_DIR' | cut -f1")
@@ -138,50 +139,35 @@ free_kib=$(in_data_host "df -Pk '$DATA' | awk 'NR==2{print \$4}'")
 
 say "platform=$PLATFORM data=$DATA tag=$TAG"
 
-# --- 2. 旧 gateway を止める --------------------------------------------------
-old_pid=
-if [ "$PLATFORM" = mac ]; then
-    if [ -f "$PROD/run/home/gateway.pid" ]; then
-        old_pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$PROD/run/home/gateway.pid" | head -1)
-        [ -n "$old_pid" ] || old_pid=$(tr -dc '0-9' < "$PROD/run/home/gateway.pid")
-    fi
-    if [ -z "$old_pid" ] || ! ps -p "$old_pid" >/dev/null 2>&1; then
-        old_pid=$(pgrep -f 'gateway run --accept-hooks' 2>/dev/null | head -1 || true)
-    fi
-fi
-
 if [ "$DRY" = 1 ]; then
-    say "dry-run: 止める旧 gateway pid=${old_pid:-none}"
+    say "dry-run: 今のイメージを :prev に控えて gateway を止める"
     say "dry-run: 控え -> $BACKUPS/home-$TS.tgz"
     say "dry-run: compose up -d --no-build(healthy 待ち ${HEALTH_TIMEOUT}s)"
     exit 0
 fi
 
-if [ -n "$old_pid" ] && ps -p "$old_pid" >/dev/null 2>&1; then
-    say "旧 gateway(pid $old_pid)を止めます"
-    kill -TERM "$old_pid" 2>/dev/null || true
-    i=0
-    while ps -p "$old_pid" >/dev/null 2>&1 && [ "$i" -lt 30 ]; do
-        sleep 1
-        i=$((i + 1))
+# --- 2. 今のイメージを控えて gateway を止める --------------------------------
+remember_prev() {  # 1つでも変わるときだけ全部を控える(同じ版の再デプロイで :prev を潰さない)
+    changed=0
+    tags=
+    for svc in $SERVICES; do
+        cid=$(compose ps -aq "$svc")
+        [ -n "$cid" ] || continue
+        old=$(docker_cmd inspect --format '{{.Image}}' "$cid")
+        [ "$old" = "$(docker_cmd image inspect --format '{{.Id}}' "parataro-dev/$svc:$TAG")" ] || changed=1
+        tags="$tags $svc=$old"
     done
-    if ps -p "$old_pid" >/dev/null 2>&1; then
-        say "30秒で終わらないので KILL します"
-        kill -KILL "$old_pid" 2>/dev/null || true
-        sleep 2
-    fi
-    stopped_old=1
-fi
-if [ "$PLATFORM" = nas ]; then
-    compose stop gateway
-    stopped_old=1
-else
-    compose stop gateway >/dev/null 2>&1 || true
-fi
+    [ "$changed" = 1 ] || return 0
+    for t in $tags; do docker_cmd tag "${t#*=}" "parataro-dev/${t%%=*}:prev"; done
+}
+if [ "$PLATFORM" = mac ]; then remember_prev; fi
+stopped_old=1
+compose stop gateway
 
 # --- 3. 控える(WAL ごと) ----------------------------------------------------
 say "控えます -> $BACKUPS/home-$TS.tgz"
 in_data_host "install -d -m 0700 -o 10000 -g 10000 '$BACKUPS' && tar -czf '$BACKUPS/home-$TS.tgz' -C '$DATA' home && chown 10000:10000 '$BACKUPS/home-$TS.tgz' && chmod 0600 '$BACKUPS/home-$TS.tgz'"
+BACKUP=home-$TS.tgz
 # 新しい5つだけ残す。
 in_data_host "ls -1t '$BACKUPS'/home-*.tgz | tail -n +6 | xargs -r rm -f"
 
