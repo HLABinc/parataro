@@ -166,6 +166,36 @@ class Tools(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.p._writable(self.p._runs["s1"], "space")
 
+    def resolve_viewing(self, chat_id, chat_type, is_member):
+        """別のチャンネル C9 を開いたまま届いた発言のコンテキストを、実際の _resolve で確定する。"""
+        env = {"HERMES_SESSION_PLATFORM": "slack", "HERMES_SESSION_CHAT_ID": chat_id,
+               "HERMES_SESSION_CHAT_TYPE": chat_type, "HERMES_SESSION_USER_ID": "U1"}
+        session = types.ModuleType("gateway.session_context")
+        session.get_session_env = lambda name: env.get(name, "")
+        self.p.hctx = types.SimpleNamespace(current_cron_execution=lambda: None)
+        with unittest.mock.patch.dict(sys.modules, {"gateway": types.ModuleType("gateway"),
+                                                    "gateway.session_context": session}), \
+                unittest.mock.patch.object(P.slack, "channel_info", return_value=PUB), \
+                unittest.mock.patch.object(P.slack, "is_member", is_member):
+            return self.p._resolve("[Slack app context: user is viewing channel C9]\n\nx")[0]
+
+    def test_channel_message_ignores_the_other_channel_being_viewed(self):
+        lookup = unittest.mock.Mock(side_effect=P.slack.SlackError("conversations.members", "channel_not_found"))
+        c = self.resolve_viewing("C1", "group", lookup)
+        self.assertEqual((c.kind, c.space, c.space_canvas_of), (C.PUBLIC, "C1", "C1"))
+        lookup.assert_not_called()
+
+    def test_dm_viewing_a_channel_parataro_cannot_see_continues_without_its_canvas(self):
+        lookup = unittest.mock.Mock(side_effect=P.slack.SlackError("conversations.members", "channel_not_found"))
+        c = self.resolve_viewing("D1", "dm", lookup)
+        self.assertEqual((c.kind, c.viewing, c.space_canvas_of), (C.SPLIT_VIEW, "C9", None))
+        self.assertEqual(self.resolve_viewing("D1", "dm", unittest.mock.Mock(return_value=True)).space_canvas_of, "C9")
+
+    def test_dm_viewing_lookup_stops_on_other_slack_errors(self):
+        with self.assertRaises(P.slack.SlackError):
+            self.resolve_viewing("D1", "dm", unittest.mock.Mock(
+                side_effect=P.slack.SlackError("conversations.members", "ratelimited")))
+
     def test_posts_are_recorded_and_records_only_return_own(self):
         self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
                                channel_info=PUB, scheduled=False))

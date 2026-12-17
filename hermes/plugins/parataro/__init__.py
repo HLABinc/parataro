@@ -134,7 +134,13 @@ class Plugin:
         info = None if chat_id.startswith("D") else slack.channel_info(chat_id)
         text = user_message if isinstance(user_message, str) else ""
         viewing = C.viewing_channel(text)
-        member = bool(viewing) and slack.is_member(viewing, user)
+        member = False
+        if viewing and chat_id.startswith("D"):  # 開いているチャンネルを使うのは DM の split view だけ
+            try:
+                member = slack.is_member(viewing, user)
+            except slack.SlackError as e:
+                if e.error != "channel_not_found":  # parataro から見えない場は CoC なしで続ける
+                    raise
         return C.resolve(chat_id=chat_id, chat_type=chat_type, user_id=user, thread_id=thread,
                          message_text=text, channel_info=info, scheduled=False,
                          viewing_is_member=member), "message"
