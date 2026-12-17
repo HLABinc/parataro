@@ -86,8 +86,13 @@ func (h *toolHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", status,
 			"duration_ms", time.Since(start).Milliseconds())
 	}()
+	isRPC := r.URL.Path == "/rpc"
 	fail := func(code int, msg string) {
 		status = code
+		if isRPC {
+			writeJSON(w, code, map[string]any{"ok": false, "error": msg})
+			return
+		}
 		writeJSON(w, code, map[string]any{"error": msg})
 	}
 	failDecode := func(err error) {
@@ -103,7 +108,7 @@ func (h *toolHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(http.StatusBadRequest, "invalid request")
 	}
-	if r.URL.Path != "/tool" {
+	if r.URL.Path != "/tool" && !isRPC {
 		fail(http.StatusNotFound, "not found")
 		return
 	}
@@ -119,23 +124,41 @@ func (h *toolHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := http.MaxBytesReader(w, r.Body, h.maxBytes)
 	defer body.Close()
-	var req parataro.ToolRequest
 	dec := json.NewDecoder(body)
 	dec.UseNumber()
-	if err := dec.Decode(&req); err != nil {
-		failDecode(err)
-		return
+	decode := func(v any) bool {
+		if err := dec.Decode(v); err != nil {
+			failDecode(err)
+			return false
+		}
+		if err := dec.Decode(new(any)); err != io.EOF {
+			failDecode(err)
+			return false
+		}
+		return true
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		failDecode(err)
-		return
+	var call func(context.Context) (map[string]any, error)
+	if isRPC {
+		var req parataro.RPCRequest
+		if !decode(&req) {
+			return
+		}
+		call = func(ctx context.Context) (map[string]any, error) { return h.core.CallRPC(ctx, req) }
+	} else {
+		var req parataro.ToolRequest
+		if !decode(&req) {
+			return
+		}
+		call = func(ctx context.Context) (map[string]any, error) { return h.core.CallTool(ctx, req) }
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
-	result, err := h.core.CallTool(ctx, req)
+	result, err := call(ctx)
 	if err != nil {
 		switch {
-		case errors.Is(err, parataro.ErrUnsupportedTool):
+		case isRPC && errors.Is(err, parataro.ErrUnsupportedRPCOp):
+			fail(http.StatusBadRequest, "unsupported rpc op")
+		case !isRPC && errors.Is(err, parataro.ErrUnsupportedTool):
 			fail(http.StatusBadRequest, "unsupported tool")
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			fail(http.StatusGatewayTimeout, "request timed out")

@@ -732,3 +732,193 @@ func TestHTTPToolsParity(t *testing.T) {
 		})
 	}
 }
+
+func postRPC(t *testing.T, client *http.Client, body string) (int, map[string]any) {
+	t.Helper()
+	resp, err := client.Post("http://unix/rpc", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got map[string]any
+	dec := json.NewDecoder(resp.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, got
+}
+
+func TestRPCHappyPathOverUnixSocket(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI is unavailable")
+	}
+	store, err := parataro.OpenStore(filepath.Join(testDir(t), "data.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartRun("r1", "message", map[string]any{"kind": "dm"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	socket := testSocket(t)
+	startServer(t, socket, newToolHandler(&parataro.Core{Store: store}, 5*time.Second, defaultMaxRequestBytes, discardLogger()))
+	client := unixClient(t, socket)
+
+	status, got := postRPC(t, client, `{"op":"add_tool","args":{"run_id":"r1","tool":"search"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v, want 200", status, got)
+	}
+	sameJSON(t, got, map[string]any{"ok": true})
+	row, err := store.One(context.Background(), "SELECT tools FROM runs WHERE id=?", "r1")
+	if err != nil || row["tools"] != `["search"]` {
+		t.Fatalf("tools row = %v err=%v", row, err)
+	}
+
+	status, got = postRPC(t, client, `{"op":"patrol_upsert","args":{"job_id":"j1","every_minutes":7,"watermark":"123.000000"},"context":{"space":"C1","requester":"U1","can_post_to_space":true}}`)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%v, want 200", status, got)
+	}
+	sameJSON(t, got, map[string]any{"ok": true, "job_id": "j1", "every_minutes": 7})
+	row, err = store.One(context.Background(), "SELECT every_minutes, watermark, created_by FROM patrols WHERE space=?", "C1")
+	if err != nil || row == nil {
+		t.Fatalf("patrol row = %v err=%v", row, err)
+	}
+	sameJSON(t, row, map[string]any{"every_minutes": 7, "watermark": "123.000000", "created_by": "U1"})
+
+	status, got = postRPC(t, client, `{"op":"add_tool","args":{"run_id":""}}`)
+	if status != http.StatusOK || got["ok"] != false {
+		t.Fatalf("domain failure = %d %v, want 200 ok false", status, got)
+	}
+	if msg, _ := got["error"].(string); !strings.Contains(msg, "invalid run_id") {
+		t.Fatalf("error = %q, want invalid run_id", msg)
+	}
+}
+
+func TestRPCUnknownOp(t *testing.T) {
+	socket := testSocket(t)
+	startServer(t, socket, newToolHandler(&parataro.Core{}, time.Second, defaultMaxRequestBytes, discardLogger()))
+	client := unixClient(t, socket)
+	for _, body := range []string{`{"op":"no_such_op","args":{}}`, `{}`} {
+		status, got := postRPC(t, client, body)
+		if status != http.StatusBadRequest {
+			t.Fatalf("status = %d body=%v, want 400", status, got)
+		}
+		sameJSON(t, got, map[string]any{"ok": false, "error": "unsupported rpc op"})
+	}
+}
+
+func TestRPCOversizedRequest(t *testing.T) {
+	socket := testSocket(t)
+	handler := newToolHandler(&parataro.Core{}, time.Second, 1024, discardLogger())
+	startServer(t, socket, handler)
+	client := unixClient(t, socket)
+	big := `{"op":"add_tool","args":{"run_id":"` + strings.Repeat("x", 4096) + `"}}`
+	status, got := postRPC(t, client, big)
+	if status != http.StatusRequestEntityTooLarge || got["ok"] != false || got["error"] != "request too large" {
+		t.Fatalf("oversized response = %d %v", status, got)
+	}
+}
+
+func TestRPCSlowRequestBody(t *testing.T) {
+	socket := testSocket(t)
+	handler := newToolHandler(&parataro.Core{}, 200*time.Millisecond, defaultMaxRequestBytes, discardLogger())
+	startServer(t, socket, handler)
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "POST /rpc HTTP/1.1\r\nHost: unix\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"op\":"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("slow body response: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("status = %d body=%s, want 408", resp.StatusCode, body)
+	}
+}
+
+type rpcBlockingStore struct {
+	parataro.Store
+}
+
+func (s *rpcBlockingStore) One(ctx context.Context, _ string, _ ...any) (parataro.StoreRow, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRPCDeadlineAndCancelStatus(t *testing.T) {
+	t.Run("deadline over unix socket", func(t *testing.T) {
+		socket := testSocket(t)
+		handler := newToolHandler(&parataro.Core{Store: &rpcBlockingStore{}}, 100*time.Millisecond, defaultMaxRequestBytes, discardLogger())
+		startServer(t, socket, handler)
+		client := unixClient(t, socket)
+		start := time.Now()
+		status, got := postRPC(t, client, `{"op":"patrol_get","context":{"space":"C1","can_post_to_space":true}}`)
+		if status != http.StatusGatewayTimeout || got["ok"] != false || got["error"] != "request timed out" {
+			t.Fatalf("timeout response = %d %v, want 504", status, got)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("timeout took %v", elapsed)
+		}
+	})
+	t.Run("pre-expired context", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			ctx    func() (context.Context, context.CancelFunc)
+			status int
+			err    string
+		}{
+			{"deadline", func() (context.Context, context.CancelFunc) {
+				return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			}, http.StatusGatewayTimeout, "request timed out"},
+			{"canceled", func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx, cancel
+			}, http.StatusServiceUnavailable, "request cancelled"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				handler := newToolHandler(&parataro.Core{}, time.Second, defaultMaxRequestBytes, discardLogger())
+				ctx, cancel := tc.ctx()
+				defer cancel()
+				req := httptest.NewRequest(http.MethodPost, "/rpc",
+					strings.NewReader(`{"op":"patrol_get","context":{"space":"C1","can_post_to_space":true}}`))
+				req = req.WithContext(ctx)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				var got map[string]any
+				_ = json.NewDecoder(rec.Body).Decode(&got)
+				if rec.Code != tc.status || got["ok"] != false || got["error"] != tc.err {
+					t.Fatalf("response = %d %v, want %d %q", rec.Code, got, tc.status, tc.err)
+				}
+			})
+		}
+	})
+}
+
+func TestRPCLogsNoBodies(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	handler := newToolHandler(&parataro.Core{}, time.Second, defaultMaxRequestBytes, logger)
+	req := httptest.NewRequest(http.MethodPost, "/rpc?token=SECRET_QUERY",
+		strings.NewReader(`{"op":"SECRET_OP","args":{"text":"SECRET_BODY"},"context":{"session_id":"SECRET_SESSION"}}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	logs := buf.String()
+	for _, secret := range []string{"SECRET_QUERY", "SECRET_BODY", "SECRET_SESSION", "SECRET_OP"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("logs leaked %q: %s", secret, logs)
+		}
+	}
+}

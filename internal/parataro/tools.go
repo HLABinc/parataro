@@ -73,6 +73,7 @@ type Core struct {
 	TemplatesDir string
 	StoppedPath  string
 	Files        *Files
+	Jev          *JevClient
 
 	mu          sync.Mutex
 	canvasCache map[string]canvasCacheEntry
