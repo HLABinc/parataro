@@ -28,6 +28,14 @@ WRITE_TOOLS = frozenset({
     "parataro_file_fetch",
 })
 
+RPC_GROUPS = {
+    "cron": frozenset({"patrol_get", "patrol_delete", "patrol_upsert",
+                       "timer_insert", "timer_check_cancel", "timer_delete"}),
+    "audit": frozenset({"add_tool", "add_usage"}),
+    "reaction": frozenset({"record_reaction"}),
+    "jev": frozenset({"jev_check"}),
+}
+
 
 class CoreError(Exception):
     """parataro-core へ届かない・失敗した(読み取りは Python へ戻し、書き込みは再実行せずエラー)。"""
@@ -54,6 +62,23 @@ def enabled(tool_name: str) -> bool:
     if "write" in names and tool_name in WRITE_TOOLS:
         return True
     return tool_name in names
+
+
+def rpc_enabled(target: str) -> bool:
+    """PARATARO_CORE_RPCS が空なら常に False。op は op 名・所属グループ名・all で有効。
+    グループ名はグループ指定・all・所属 op 全列挙のときだけ有効。"""
+    raw = os.environ.get("PARATARO_CORE_RPCS", "")
+    if not raw.strip():
+        return False
+    names = {name.strip() for name in raw.split(",") if name.strip()}
+    if "all" in names:
+        return target in RPC_GROUPS or any(target in ops for ops in RPC_GROUPS.values())
+    if target in RPC_GROUPS:
+        return target in names or RPC_GROUPS[target] <= names
+    for group, ops in RPC_GROUPS.items():
+        if target in ops:
+            return group in names or target in names
+    return False
 
 
 def context_dict(ctx, session_id: str | None, run_id: str = "", trigger: str = "") -> dict | None:
@@ -93,14 +118,14 @@ class _UnixConnection(http.client.HTTPConnection):
         self.sock = sock
 
 
-def call_tool(tool: str, args: dict, ctx_dict: dict | None, timeout: float = 95.0) -> dict:
+def _post(path: str, body: dict, timeout: float) -> dict:
     try:
-        payload = json.dumps({"tool": tool, "args": args or {}, "context": ctx_dict}).encode("utf-8")
+        payload = json.dumps(body).encode("utf-8")
     except (TypeError, ValueError):
         raise CoreError("invalid request JSON") from None
     conn = _UnixConnection(socket_path(), timeout)
     try:
-        conn.request("POST", "/tool", body=payload,
+        conn.request("POST", path, body=payload,
                      headers={"Content-Type": "application/json", "Connection": "close"})
         resp = conn.getresponse()
         status = resp.status
@@ -122,3 +147,11 @@ def call_tool(tool: str, args: dict, ctx_dict: dict | None, timeout: float = 95.
     if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
         raise CoreError("invalid JSON response")
     return result
+
+
+def call_tool(tool: str, args: dict, ctx_dict: dict | None, timeout: float = 95.0) -> dict:
+    return _post("/tool", {"tool": tool, "args": args or {}, "context": ctx_dict}, timeout)
+
+
+def call_rpc(op: str, args: dict | None = None, ctx: dict | None = None, timeout: float = 30.0) -> dict:
+    return _post("/rpc", {"op": op, "args": args or {}, "context": ctx}, timeout)

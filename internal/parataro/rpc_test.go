@@ -465,9 +465,27 @@ func TestRPCAddUsage(t *testing.T) {
 	}})
 	rpcMustOK(t, res, err)
 
+	// Empty or omitted run_id skips the runs update but still increments usage_month,
+	// matching Python Store.add_usage.
+	res, err = core.CallRPC(ctx, RPCRequest{Op: "add_usage", Args: map[string]any{
+		"run_id": "", "space": "C2", "requester": "U2", "in_tokens": 4, "out_tokens": 6,
+	}})
+	rpcMustOK(t, res, err)
+	sameJSON(t, rpcOneRow(t, store, `SELECT tokens_in, tokens_out FROM usage_month
+ WHERE month=? AND space=? AND requester=?`, month, "C2", "U2"),
+		map[string]any{"tokens_in": 4, "tokens_out": 6})
+
+	res, err = core.CallRPC(ctx, RPCRequest{Op: "add_usage", Args: map[string]any{
+		"space": "C3", "requester": "U3", "in_tokens": 7, "out_tokens": 8,
+	}})
+	rpcMustOK(t, res, err)
+	sameJSON(t, rpcOneRow(t, store, `SELECT tokens_in, tokens_out FROM usage_month
+ WHERE month=? AND space=? AND requester=?`, month, "C3", "U3"),
+		map[string]any{"tokens_in": 7, "tokens_out": 8})
+	sameJSON(t, rpcOneRow(t, store, "SELECT tokens_in, tokens_out FROM runs WHERE id=?", "r1"),
+		map[string]any{"tokens_in": 13, "tokens_out": 7})
+
 	badArgs := map[string]map[string]any{
-		"missing-run":     {"space": "", "requester": "", "in_tokens": 0, "out_tokens": 0},
-		"empty-run":       {"run_id": "", "space": "", "requester": "", "in_tokens": 0, "out_tokens": 0},
 		"nonstring-run":   {"run_id": 1, "space": "", "requester": "", "in_tokens": 0, "out_tokens": 0},
 		"missing-space":   {"run_id": "r1", "requester": "", "in_tokens": 0, "out_tokens": 0},
 		"nonstring-space": {"run_id": "r1", "space": 1, "requester": "", "in_tokens": 0, "out_tokens": 0},

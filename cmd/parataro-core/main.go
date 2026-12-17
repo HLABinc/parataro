@@ -163,12 +163,17 @@ func main() {
 		os.Exit(1)
 	}
 	slack := &parataro.SlackClient{Token: os.Getenv("SLACK_BOT_TOKEN")}
+	var jev *parataro.JevClient
+	if strings.TrimSpace(os.Getenv("PARATARO_JEV_API_KEY")) != "" {
+		jev = &parataro.JevClient{}
+	}
 	core := &parataro.Core{
 		Slack:        slack,
 		Store:        store,
 		Files:        &parataro.Files{Home: home, Slack: slack},
 		TemplatesDir: filepath.Join(home, "parataro"),
 		StoppedPath:  filepath.Join(home, "parataro.stopped"),
+		Jev:          jev,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

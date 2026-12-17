@@ -475,7 +475,7 @@ func (c *Core) rpcAddTool(args map[string]any) (map[string]any, error) {
 
 func (c *Core) rpcAddUsage(args map[string]any) (map[string]any, error) {
 	args = rpcArgsMap(args)
-	runID, err := rpcNonEmptyString(args, "run_id")
+	runID, hasRunID, err := rpcOptionalString(args, "run_id")
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +505,11 @@ func (c *Core) rpcAddUsage(args map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := store.AddUsage(&runID, space, requester, inTokens, outTokens); err != nil {
+	var runIDValue *string
+	if hasRunID && runID != "" {
+		runIDValue = &runID
+	}
+	if err := store.AddUsage(runIDValue, space, requester, inTokens, outTokens); err != nil {
 		return nil, err
 	}
 	return map[string]any{}, nil

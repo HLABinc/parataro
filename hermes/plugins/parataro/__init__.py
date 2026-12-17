@@ -315,8 +315,13 @@ class Plugin:
 
     def post_tool_call(self, tool_name=None, session_id=None, **_):
         run = self._runs.get(session_id or "")
-        if run:
-            self.store.add_tool(run.run_id, tool_name or "?")
+        if not run:
+            return
+        if core_client.rpc_enabled("add_tool"):
+            _core_rpc("post_tool_call", "add_tool",
+                      {"run_id": run.run_id, "tool": tool_name or "?"}, None)
+            return
+        self.store.add_tool(run.run_id, tool_name or "?")
 
     def post_api_request(self, session_id=None, usage=None, **_):
         run = self._runs.get(session_id or "")
@@ -325,8 +330,14 @@ class Plugin:
         tin = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
         tout = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
         ctx = run.ctx if run else None
-        self.store.add_usage(run.run_id if run else None, (ctx.space if ctx else None) or "-",
-                             (ctx.requester if ctx else None) or "-", tin, tout)
+        space = (ctx.space if ctx else None) or "-"
+        requester = (ctx.requester if ctx else None) or "-"
+        if core_client.rpc_enabled("add_usage"):
+            _core_rpc("post_api_request", "add_usage",
+                      {"run_id": run.run_id if run else "", "space": space, "requester": requester,
+                       "in_tokens": tin, "out_tokens": tout}, None)
+            return
+        self.store.add_usage(run.run_id if run else None, space, requester, tin, tout)
 
     def on_session_end(self, session_id=None, **_):
         run = self._runs.pop(session_id or "", None)
@@ -707,6 +718,28 @@ class Plugin:
         if not space or not run.ctx.can_post_to_space:
             return _err("見回りは Space の中でだけ設定できます")
         minutes = args.get("every_minutes")
+        if all(core_client.rpc_enabled(op) for op in ("patrol_get", "patrol_delete", "patrol_upsert")):
+            ctx = core_client.context_dict(run.ctx, session_id, run.run_id, run.trigger)
+            got, err = _core_rpc("parataro_patrol_set", "patrol_get", {}, ctx)
+            if err:
+                return _err(err)
+            old = got.get("job_id")
+            if old:
+                jobs.remove_job(old)
+                _, err = _core_rpc("parataro_patrol_set", "patrol_delete", {}, ctx)
+                if err:
+                    return _err(err)
+            if not minutes:
+                return _ok({"patrol": "off"})
+            minutes = max(1, int(minutes))
+            job = jobs.create_job(PATROL_PROMPT, f"every {minutes}m", name=f"parataro patrol {space}",
+                                  deliver="local", skills=["parataro-patrol"],
+                                  enabled_toolsets=_toolsets(), **_scheduled_model())
+            _, err = _core_rpc("parataro_patrol_set", "patrol_upsert",
+                               {"job_id": job["id"], "every_minutes": minutes}, ctx)
+            if err:
+                return _err(err)
+            return _ok({"patrol": f"every {minutes}m", "next_run_at": job.get("next_run_at")})
         old = self.store.one("SELECT job_id FROM patrols WHERE space=?", (space,))
         if old:
             jobs.remove_job(old["job_id"])
@@ -733,6 +766,15 @@ class Plugin:
             return _err("宛先がありません")
         job = jobs.create_job(f"{TIMER_PROMPT} {task}", when, name=f"parataro timer {space or run.ctx.requester}",
                               deliver="local", enabled_toolsets=_toolsets(), **_scheduled_model())
+        if core_client.rpc_enabled("timer_insert"):
+            ctx = core_client.context_dict(run.ctx, session_id, run.run_id, run.trigger)
+            _, err = _core_rpc("parataro_timer_set", "timer_insert", {
+                "job_id": job["id"], "task": task,
+                "thread_ts": args.get("thread_ts") or run.ctx.thread_ts or "",
+            }, ctx)
+            if err:
+                return _err(err)
+            return _ok({"timer_id": job["id"], "next_run_at": job.get("next_run_at")})
         self.store.x("INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
                      (job["id"], space, args.get("thread_ts") or run.ctx.thread_ts, run.ctx.requester, task,
                       time.time(), time.time()))
@@ -742,6 +784,18 @@ class Plugin:
         from cron import jobs
         run = self._run_for(session_id)
         jid = args.get("timer_id") or ""
+        if all(core_client.rpc_enabled(op) for op in ("timer_check_cancel", "timer_delete")):
+            ctx = core_client.context_dict(run.ctx, session_id, run.run_id, run.trigger)
+            res, err = _core_rpc("parataro_timer_cancel", "timer_check_cancel", {"job_id": jid}, ctx)
+            if err:
+                return _err(err)
+            if not res.get("allowed"):
+                return _ok({"cancelled": False})
+            jobs.remove_job(jid)
+            _, err = _core_rpc("parataro_timer_cancel", "timer_delete", {"job_id": jid}, ctx)
+            if err:
+                return _err(err)
+            return _ok({"cancelled": True})
         t = self.store.one("SELECT * FROM timers WHERE job_id=?", (jid,))
         here = run.ctx.space if run.ctx.can_post_to_space else None
         mine = t is not None and (t["requester"] == run.ctx.requester or (here and t["space"] == here))
@@ -836,6 +890,30 @@ def _internal_domains() -> set[str]:
     return {d.strip().lower() for d in raw.split(",") if d.strip()}
 
 
+def _jev_fail_safe(digest: str, nonce: str) -> dict:
+    return {"action": "approve",
+            "message": "Google の共有・完全削除の安全確認ができませんでした。実行してよいですか",
+            "rule_key": f"parataro:google-check-failed:{digest}:{nonce}"}
+
+
+def _core_rpc(tool: str, op: str, args: dict, ctx: dict | None) -> tuple[dict | None, str | None]:
+    """(result, error). CoreError/例外/ok:false はログを出して理由だけ返す(秘密はログに書かない)。"""
+    try:
+        result = core_client.call_rpc(op, args, ctx)
+    except core_client.CoreError as e:
+        log.warning("parataro: %s rpc %s failed (%s)", tool, op, e)
+        return None, "parataro-core との通信に失敗しました"
+    except Exception as e:
+        log.warning("parataro: %s rpc %s failed (%s)", tool, op, e.__class__.__name__)
+        return None, "parataro-core との通信に失敗しました"
+    if result.get("ok") is not True:
+        msg = result.get("error")
+        msg = msg if isinstance(msg, str) and msg else "ok=false"
+        log.warning("parataro: %s rpc %s failed (%s)", tool, op, msg)
+        return None, msg if msg != "ok=false" else "parataro-core との通信に失敗しました"
+    return result, None
+
+
 def _needs_google_gate(tool_name, args, settings: dict | None = None) -> dict | None:
     from . import jev
 
@@ -845,6 +923,27 @@ def _needs_google_gate(tool_name, args, settings: dict | None = None) -> dict | 
     # 「常に許可」が残っても二度と合致しないよう、承認は毎回1回限り。
     nonce = secrets.token_hex(16)
     try:
+        digest = hashlib.sha256(json.dumps(args, ensure_ascii=False, sort_keys=True,
+                                           allow_nan=False).encode()).hexdigest()[:12]
+    except Exception:
+        pass
+    if core_client.rpc_enabled("jev_check"):
+        try:
+            result = core_client.call_rpc("jev_check", {
+                "tool": tool_name, "tool_args": args, "settings": st,
+            }, None)
+        except Exception:
+            # エラー本文には送信した引数や認証情報が含まれ得るので記録しない。
+            log.warning("parataro: Jev Google approval check failed")
+            return _jev_fail_safe(digest, nonce)
+        action = result.get("action") if isinstance(result, dict) else None
+        if not isinstance(result, dict) or result.get("ok") is not True or action not in ("allow", "approve", "block"):
+            log.warning("parataro: Jev Google approval check failed")
+            return _jev_fail_safe(digest, nonce)
+        if action == "allow":
+            return None
+        return {k: result[k] for k in ("action", "message", "rule_key") if k in result}
+    try:
         args_text = json.dumps(args, ensure_ascii=False, sort_keys=True, allow_nan=False)
         digest = hashlib.sha256(args_text.encode()).hexdigest()[:12]
         # 館内の部屋(会議室リソース)は Google 側のアドレスなので Jev が組織外と誤判定する。内部扱いに置き換えて聞く。
@@ -853,9 +952,7 @@ def _needs_google_gate(tool_name, args, settings: dict | None = None) -> dict | 
     except Exception:
         # エラー本文には送信した引数や認証情報が含まれ得るので記録しない。
         log.warning("parataro: Jev Google approval check failed")
-        return {"action": "approve",
-                "message": "Google の共有・完全削除の安全確認ができませんでした。実行してよいですか",
-                "rule_key": f"parataro:google-check-failed:{digest}:{nonce}"}
+        return _jev_fail_safe(digest, nonce)
     sharing = share >= _GOOGLE_SHARE_THRESHOLD and st.get("external_share") != "そのまま"
     deleting = delete >= _GOOGLE_DELETE_THRESHOLD
     if deleting and st.get("full_delete") == "禁止":
