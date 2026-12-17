@@ -54,6 +54,12 @@ func (c *Core) CallRPC(ctx context.Context, req RPCRequest) (map[string]any, err
 		data, err = c.rpcRecordReaction(ctx, req.Args)
 	case "jev_check":
 		data, err = c.rpcJevCheck(req.Args)
+	case "resolve_run":
+		data, err = c.rpcResolveRun(ctx, req.Args)
+	case "begin_run":
+		data, err = c.rpcBeginRun(ctx, req.Args)
+	case "record_replies":
+		data, err = c.rpcRecordReplies(ctx, req.Args)
 	default:
 		return nil, ErrUnsupportedRPCOp
 	}

@@ -34,6 +34,7 @@ RPC_GROUPS = {
     "audit": frozenset({"add_tool", "add_usage"}),
     "reaction": frozenset({"record_reaction"}),
     "jev": frozenset({"jev_check"}),
+    "run": frozenset({"resolve_run", "begin_run", "record_replies"}),
 }
 
 

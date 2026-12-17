@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/HLABinc/parataro/internal/parataro"
 )
@@ -145,6 +147,65 @@ func loadEnv(home string) error {
 	return nil
 }
 
+// parseMonthlyTokenCap disables the cap for empty, zero and negative values.
+// Errors omit the input so a misconfigured secret is never logged.
+func parseMonthlyTokenCap(raw string) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, errors.New("invalid PARATARO_MONTHLY_TOKEN_CAP")
+	}
+	if v <= 0 {
+		return 0, nil
+	}
+	return v, nil
+}
+
+// buildLakeResolver wires Lake only when LAKE_MCP_URL is configured. The Slack
+// bridge does one form request with no retries and never logs LAKE_MCP_TOKEN.
+func buildLakeResolver(slack *parataro.SlackClient) *parataro.LakeResolver {
+	url := strings.TrimSpace(os.Getenv("LAKE_MCP_URL"))
+	if url == "" {
+		return nil
+	}
+	noRetries := 0
+	return &parataro.LakeResolver{
+		URL:   url,
+		Token: os.Getenv("LAKE_MCP_TOKEN"),
+		Slack: func(ctx context.Context, method string, params map[string]string) (map[string]any, error) {
+			p := make(map[string]any, len(params))
+			for k, v := range params {
+				p[k] = v
+			}
+			return slack.Call(ctx, method, p, parataro.SlackCallOptions{Form: true, Retries: &noRetries})
+		},
+	}
+}
+
+// sweepLoop sweeps expired cache files immediately, then every interval until
+// ctx is canceled. Errors are logged and never stop the daemon.
+func sweepLoop(ctx context.Context, files *parataro.Files, interval time.Duration, logger *slog.Logger) {
+	sweep := func() {
+		if _, err := files.Sweep(time.Now(), parataro.FilesSweepMaxAge); err != nil {
+			logger.Warn("parataro-core", "warning", "cache sweep failed", "error", err)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sweep()
+		}
+	}
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
@@ -167,16 +228,25 @@ func main() {
 	if strings.TrimSpace(os.Getenv("PARATARO_JEV_API_KEY")) != "" {
 		jev = &parataro.JevClient{}
 	}
+	tokenCap, err := parseMonthlyTokenCap(os.Getenv("PARATARO_MONTHLY_TOKEN_CAP"))
+	if err != nil {
+		logger.Warn("parataro-core", "warning", "monthly token cap disabled", "error", err)
+	}
+	files := &parataro.Files{Home: home, Slack: slack}
 	core := &parataro.Core{
-		Slack:        slack,
-		Store:        store,
-		Files:        &parataro.Files{Home: home, Slack: slack},
-		TemplatesDir: filepath.Join(home, "parataro"),
-		StoppedPath:  filepath.Join(home, "parataro.stopped"),
-		Jev:          jev,
+		Slack:           slack,
+		Store:           store,
+		Files:           files,
+		TemplatesDir:    filepath.Join(home, "parataro"),
+		StoppedPath:     filepath.Join(home, "parataro.stopped"),
+		Jev:             jev,
+		Lake:            buildLakeResolver(slack),
+		OpsChannel:      strings.TrimSpace(os.Getenv("PARATARO_OPS_CHANNEL")),
+		MonthlyTokenCap: tokenCap,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go sweepLoop(ctx, files, 10*time.Minute, logger)
 	handler := newToolHandler(core, defaultRequestTimeout, defaultMaxRequestBytes, logger)
 	if err := serve(ctx, serverConfig{socketPath: socketPath(), handler: handler}, logger); err != nil {
 		logger.Error("parataro-core", "error", err)

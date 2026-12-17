@@ -149,6 +149,7 @@ class FlagParsing(unittest.TestCase):
             "audit": {"add_tool", "add_usage"},
             "reaction": {"record_reaction"},
             "jev": {"jev_check"},
+            "run": {"resolve_run", "begin_run", "record_replies"},
         })
 
     def test_default_is_off_for_every_group_and_op(self):

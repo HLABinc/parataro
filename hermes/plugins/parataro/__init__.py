@@ -43,6 +43,7 @@ PATROL_PROMPT = "[parataro:patrol]"
 TIMER_PROMPT = "[parataro:timer]"
 LOCK_LEASE_SECONDS = 20 * 60  # 落ちた実行がロックを握り続けないための上限(g の安全弁)
 LOCK_WAIT_SECONDS = 40  # pre_llm_call は Hermes のフック時間制限内で返す必要がある(config の hook_callback_timeout より短く)
+_PREP_FAILED = "(parataro: 準備に失敗したため応答を止めました。もう一度送ってみてください。直らなければ管理者に伝えてください)"
 
 
 def _home() -> Path:
@@ -65,6 +66,98 @@ class Run:
     canvas_ids: dict = field(default_factory=dict)  # role -> canvas_id
     settings: dict = field(default_factory=dict)  # Canvas から読んだ有効な振る舞い設定
     fetched: list = field(default_factory=list)  # このターンで Slack から取り直したファイル(終わったら消す)
+
+
+class _RunShapeError(Exception):
+    """run RPC の応答が契約と違う(中身はログに出さない)。"""
+
+
+def _optional_str(raw: dict, key: str) -> str | None:
+    value = raw.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _RunShapeError
+    return value or None
+
+
+def _canvas_roles(canvases) -> dict:
+    roles: dict[str, str] = {}
+    if isinstance(canvases, dict):
+        for role, item in canvases.items():
+            if not isinstance(role, str):
+                continue
+            if isinstance(item, str):
+                if item:
+                    roles[role] = item
+            elif isinstance(item, dict):
+                cid = item.get("canvas_id", item.get("id"))
+                if isinstance(cid, str) and cid:
+                    roles[role] = cid
+    elif isinstance(canvases, list):
+        for item in canvases:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            cid = item.get("canvas_id", item.get("id"))
+            if isinstance(role, str) and isinstance(cid, str) and cid:
+                roles[role] = cid
+    return roles
+
+
+def _parse_run_state(state):
+    """resolve_run の state から Run と RunContext を作る材料を取り出す。"""
+    if not isinstance(state, dict):
+        raise _RunShapeError
+    run_id = state.get("run_id")
+    trigger = state.get("trigger")
+    started_at = state.get("started_at")
+    lock_key = state.get("lock_key")
+    raw_ctx = state.get("context")
+    canvases = state.get("canvases")
+    if not isinstance(run_id, str) or not run_id:
+        raise _RunShapeError
+    if not isinstance(trigger, str) or not trigger:
+        raise _RunShapeError
+    if isinstance(started_at, bool) or not isinstance(started_at, (int, float)):
+        raise _RunShapeError
+    if lock_key is not None and not isinstance(lock_key, str):
+        raise _RunShapeError
+    if not isinstance(raw_ctx, dict):
+        raise _RunShapeError
+    if canvases is not None and not isinstance(canvases, (dict, list)):
+        raise _RunShapeError
+    kind = raw_ctx.get("kind")
+    if not isinstance(kind, str) or not kind:
+        raise _RunShapeError
+    can_post = raw_ctx.get("can_post_to_space", False)
+    if not isinstance(can_post, bool):
+        raise _RunShapeError
+    requester = _optional_str(raw_ctx, "requester")
+    space = _optional_str(raw_ctx, "space")
+    chat_id = _optional_str(raw_ctx, "chat_id")
+    thread_ts = _optional_str(raw_ctx, "thread_ts")
+    viewing = _optional_str(raw_ctx, "viewing")
+    personal_canvas_owner = _optional_str(raw_ctx, "personal_canvas_owner")
+    space_canvas_of = _optional_str(raw_ctx, "space_canvas_of")
+    roles = _canvas_roles(canvases)
+    raw_ids = raw_ctx.get("readable_canvas_ids")
+    if raw_ids is None:
+        readable = frozenset(i for i in (
+            roles.get("personal") if personal_canvas_owner else None,
+            roles.get("space") if space_canvas_of else None,
+        ) if i)
+    elif isinstance(raw_ids, list) and all(isinstance(i, str) for i in raw_ids):
+        readable = frozenset(raw_ids)
+    else:
+        raise _RunShapeError
+    ctx = C.RunContext(
+        kind=kind, requester=requester, space=space, chat_id=chat_id,
+        thread_ts=thread_ts, viewing=viewing, personal_canvas_owner=personal_canvas_owner,
+        space_canvas_of=space_canvas_of, can_post_to_space=can_post,
+        readable_canvas_ids=readable,
+    )
+    return run_id, trigger, started_at, lock_key or None, ctx, roles
 
 
 class Plugin:
@@ -189,6 +282,8 @@ class Plugin:
         return None
 
     def pre_llm_call(self, session_id=None, user_message=None, conversation_history=None, **_):
+        if core_client.rpc_enabled("resolve_run") and core_client.rpc_enabled("begin_run"):
+            return self._pre_llm_call_rpc(session_id, user_message)
         try:
             return self._pre_llm_call(session_id, user_message)
         except Exception as e:  # 確定に失敗したら Canvas を1枚も読ませずに止める(コード4)
@@ -197,7 +292,99 @@ class Plugin:
             if run is not None and run.lock_key:  # 掴んだままの場ロックを放す
                 self._release(run.lock_key, session_id or "")
             # 原因は上の log.exception に残し、利用者には再送と尋ね先だけを返す
-            return {"action": "block", "message": "(parataro: 準備に失敗したため応答を止めました。もう一度送ってみてください。直らなければ管理者に伝えてください)"}
+            return {"action": "block", "message": _PREP_FAILED}
+
+    def _resolve_run_args(self, sid: str, user_message) -> dict:
+        from gateway.session_context import get_session_env
+        cron = self.hctx.current_cron_execution() if self.hctx is not None else None
+        if cron is not None:
+            job_id = getattr(cron, "job_id", None)
+            if not isinstance(job_id, str) or not job_id:
+                raise RuntimeError("missing cron job_id")
+        else:
+            job_id = None
+
+        def env(name: str) -> str:
+            return get_session_env(name) or ""
+        return {
+            "session_id": sid,
+            "message_text": user_message if isinstance(user_message, str) else "",
+            "cron_job_id": job_id,
+            "env": {
+                "platform": env("HERMES_SESSION_PLATFORM"),
+                "chat_id": env("HERMES_SESSION_CHAT_ID"),
+                "chat_type": env("HERMES_SESSION_CHAT_TYPE"),
+                "actor_id": env("HERMES_SESSION_ACTOR_ID"),
+                "user_id": env("HERMES_SESSION_USER_ID"),
+                "thread_id": env("HERMES_SESSION_THREAD_ID"),
+            },
+        }
+
+    def _run_prep_failed(self, sid: str, op: str, reason: str, lock_key: str | None = None):
+        log.warning("parataro: pre_llm_call rpc %s failed (%s)", op, reason)
+        if lock_key:
+            self._release(lock_key, sid)
+        run = self._runs.pop(sid, None)
+        if run is not None and run.lock_key:
+            self._release(run.lock_key, sid)
+        return {"action": "block", "message": _PREP_FAILED}
+
+    def _pre_llm_call_rpc(self, session_id, user_message):
+        sid = session_id or ""
+        t0 = time.monotonic()
+        acquired: str | None = None
+        op = "resolve_run"
+        try:
+            res = core_client.call_rpc("resolve_run", self._resolve_run_args(sid, user_message), None,
+                                       timeout=30.0)
+            if not isinstance(res, dict) or res.get("ok") is not True:
+                reason = "ok=false" if isinstance(res, dict) and "ok" in res else "invalid shape"
+                return self._run_prep_failed(sid, op, reason)
+            action = res.get("action")
+            if action == "block":
+                message = res.get("message", "")
+                return {"action": "block", "message": message if isinstance(message, str) else ""}
+            if action != "ready":
+                return self._run_prep_failed(sid, op, "invalid shape")
+            try:
+                run_id, trigger, started_at, lock_key, ctx, canvas_ids = _parse_run_state(res.get("state"))
+            except _RunShapeError:
+                return self._run_prep_failed(sid, op, "invalid shape")
+            if lock_key:
+                waited = self._acquire(lock_key, sid, LOCK_WAIT_SECONDS)
+                if waited is None:
+                    if trigger != "message":
+                        return {"action": "block", "message": "[SILENT] busy"}
+                    busy, waited_seconds = True, 0.0
+                else:
+                    acquired, busy, waited_seconds = lock_key, False, waited
+            else:
+                busy, waited_seconds = False, 0.0
+            op = "begin_run"
+            remaining = max(1.0, 55.0 - (time.monotonic() - t0))
+            bres = core_client.call_rpc(
+                "begin_run", {"state": res["state"], "waited_seconds": waited_seconds, "busy": busy},
+                None, timeout=remaining)
+            if not isinstance(bres, dict) or bres.get("ok") is not True:
+                reason = "ok=false" if isinstance(bres, dict) and "ok" in bres else "invalid shape"
+                return self._run_prep_failed(sid, op, reason, acquired)
+            if bres.get("action") != "continue":
+                return self._run_prep_failed(sid, op, "invalid shape", acquired)
+            settings = bres.get("settings")
+            context_text = bres.get("context")
+            if not isinstance(settings, dict) or not isinstance(context_text, str):
+                return self._run_prep_failed(sid, op, "invalid shape", acquired)
+            old = self._runs.get(sid)
+            run = Run(run_id=run_id, trigger=trigger, ctx=ctx, started_at=started_at,
+                      lock_key=acquired, canvas_ids=canvas_ids, settings=settings)
+            if old is not None:  # 1ターンに pre_llm_call が複数回来ても取り直したファイルは消し忘れない
+                run.fetched = old.fetched
+            self._runs[sid] = run
+            return {"context": context_text}
+        except core_client.CoreError as e:
+            return self._run_prep_failed(sid, op, str(e), acquired)
+        except Exception as e:
+            return self._run_prep_failed(sid, op, e.__class__.__name__, acquired)
 
     def _pre_llm_call(self, session_id, user_message):
         ctx, trigger = self._resolve(user_message)
@@ -392,6 +579,16 @@ class Plugin:
     # ------------------------------------------------------------------ コード6: 記録
     def _record_replies(self, run: Run) -> None:
         time.sleep(8)  # 応答の配信が終わるのを待つ
+        if core_client.rpc_enabled("record_replies"):
+            try:
+                res = core_client.call_rpc("record_replies", {"run_id": run.run_id}, None, timeout=30.0)
+                if not isinstance(res, dict) or res.get("ok") is not True:
+                    log.warning("parataro: record_replies rpc failed (ok=false)")
+            except core_client.CoreError as e:
+                log.warning("parataro: record_replies rpc failed (%s)", e)
+            except Exception as e:
+                log.warning("parataro: record_replies rpc failed (%s)", e.__class__.__name__)
+            return
         try:
             chat = run.ctx.space
             if chat is None:

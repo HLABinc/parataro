@@ -67,13 +67,16 @@ type canvasCacheEntry struct {
 // templates); StoppedPath is the stop marker ("" uses $HERMES_HOME/parataro.stopped);
 // Files configures attachment fetches (nil derives Home from $HERMES_HOME).
 type Core struct {
-	Slack        *SlackClient
-	Store        Store
-	Now          func() time.Time
-	TemplatesDir string
-	StoppedPath  string
-	Files        *Files
-	Jev          *JevClient
+	Slack           *SlackClient
+	Store           Store
+	Now             func() time.Time
+	TemplatesDir    string
+	StoppedPath     string
+	Files           *Files
+	Jev             *JevClient
+	Lake            *LakeResolver
+	OpsChannel      string
+	MonthlyTokenCap int64
 
 	mu          sync.Mutex
 	canvasCache map[string]canvasCacheEntry
