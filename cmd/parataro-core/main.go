@@ -1,14 +1,17 @@
-// parataro-core hosts the read-only parataro tools over a Unix socket. It is
-// not wired into the Python plugin yet; the plugin stays authoritative.
+// parataro-core hosts the parataro tools over a Unix socket. The Python plugin
+// proxies enabled tools to it and falls back to its own implementation.
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/HLABinc/parataro/internal/parataro"
@@ -29,9 +32,125 @@ func databasePath() (string, error) {
 	return filepath.Join(home, "plugin-data", "parataro", "data.db"), nil
 }
 
+// parseEnv reads KEY=VALUE lines like Hermes (python-dotenv): blanks and #
+// comments are ignored, an optional "export " prefix and surrounding
+// whitespace are dropped, a UTF-8 BOM on the first line is stripped, unquoted
+// inline comments (# after space/tab) are removed, and lines with mismatched
+// quotes are ignored. Later lines win.
+func parseEnv(r io.Reader) (map[string]string, error) {
+	env := map[string]string{}
+	scanner := bufio.NewScanner(r)
+	first := true
+	for scanner.Scan() {
+		line := scanner.Text()
+		if first {
+			line = strings.TrimPrefix(line, "\ufeff")
+			first = false
+		}
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "export"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			line = strings.TrimSpace(rest)
+		}
+		key, raw, found := strings.Cut(line, "=")
+		key = strings.TrimSpace(key)
+		if !found || key == "" {
+			continue
+		}
+		value, ok := parseEnvValue(raw)
+		if !ok {
+			continue
+		}
+		env[key] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+// parseEnvValue parses the right-hand side of one assignment. It returns false
+// when the line should be ignored (mismatched quote or trailing junk after a
+// quoted value).
+func parseEnvValue(raw string) (string, bool) {
+	spaced := strings.TrimLeft(raw, " \t")
+	if len(spaced) < len(raw) && strings.HasPrefix(spaced, "#") {
+		return "", true // KEY= # comment
+	}
+	v := spaced
+	if v == "" {
+		return "", true
+	}
+	if v[0] == '"' || v[0] == '\'' {
+		quote := v[0]
+		i := 1
+		for i < len(v) {
+			if v[i] == '\\' && i+1 < len(v) {
+				i += 2
+				continue
+			}
+			if v[i] == quote {
+				break
+			}
+			i++
+		}
+		if i >= len(v) {
+			return "", false // mismatched quote
+		}
+		rest := strings.TrimLeft(v[i+1:], " \t")
+		if rest != "" && rest[0] != '#' {
+			return "", false // only whitespace or a comment may follow the closing quote
+		}
+		return v[1:i], true
+	}
+	for i := 1; i < len(v); i++ {
+		if v[i] == '#' && (v[i-1] == ' ' || v[i-1] == '\t') {
+			v = v[:i]
+			break
+		}
+	}
+	return strings.TrimSpace(v), true
+}
+
+// loadEnv applies $HERMES_HOME/.env like Hermes (override=True): values in the
+// file override inherited environment variables, including empty ones, except
+// the boot-critical HERMES_HOME and PARATARO_CORE_SOCKET. A missing file is not
+// an error. Values are never logged.
+func loadEnv(home string) error {
+	if home == "" {
+		return nil
+	}
+	f, err := os.Open(filepath.Join(home, ".env"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	env, err := parseEnv(f)
+	if err != nil {
+		return err
+	}
+	for key, value := range env {
+		if key == "HERMES_HOME" || key == "PARATARO_CORE_SOCKET" {
+			continue
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
+	if err := loadEnv(os.Getenv("HERMES_HOME")); err != nil {
+		logger.Warn("parataro-core", "warning", "could not load .env", "error", err)
+	}
 	db, err := databasePath()
 	if err != nil {
 		logger.Error("parataro-core", "error", err)

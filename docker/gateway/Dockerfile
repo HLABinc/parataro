@@ -8,9 +8,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY internal ./internal
 COPY cmd/parataro-box ./cmd/parataro-box
+COPY cmd/parataro-core ./cmd/parataro-core
 COPY cmd/meet-patch ./cmd/meet-patch
 COPY cmd/parataroctl ./cmd/parataroctl
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-box ./cmd/parataro-box \
+ && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataro-core ./cmd/parataro-core \
  && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/meet-patch ./cmd/meet-patch \
  && CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod go build -trimpath -ldflags='-s -w' -o /out/parataroctl ./cmd/parataroctl
 
@@ -28,7 +30,7 @@ RUN d=$(dirname "$(ls /usr/lib/*-linux-gnu/libsqlite3.so.0)") \
  && /usr/local/bin/sqlite3 -version
 
 # parataroctl status はコンテナの中で動かす(gateway.pid の確認と sqlite3 が要る)
-COPY --from=box /out/parataro-box /out/meet-patch /out/parataroctl /usr/local/bin/
+COPY --from=box /out/parataro-box /out/parataro-core /out/meet-patch /out/parataroctl /usr/local/bin/
 
 # 起動時に $HERMES_HOME へ配る内容の正本。差分の入れ替えは 00-parataro-content が行う。
 COPY hermes/home/config.yaml /opt/parataro/home/config.yaml
@@ -71,6 +73,25 @@ RUN mkdir -p /etc/s6-overlay/s6-rc.d/parataro-relay/dependencies.d \
  && : > /etc/s6-overlay/s6-rc.d/parataro-relay/dependencies.d/base \
  && : > /etc/s6-overlay/s6-rc.d/user/contents.d/parataro-relay \
  && chmod 0755 /etc/s6-overlay/s6-rc.d/parataro-relay/run /etc/s6-overlay/s6-rc.d/parataro-relay/finish
+
+# 読み取り6道具の常駐プロセスと、ソケットができるまで待つ起動確認。
+# s6-overlay v3 の oneshot `up` は s6-rc-oneshot-run (execlineb) が実行するので、
+# シェルスクリプトは `check` に置き、`up` にはそのパスだけを1行書く。
+COPY docker/gateway/core/run /etc/s6-overlay/s6-rc.d/parataro-core/run
+COPY docker/gateway/core/finish /etc/s6-overlay/s6-rc.d/parataro-core/finish
+COPY docker/gateway/core/ready /etc/s6-overlay/s6-rc.d/parataro-core-ready/check
+RUN mkdir -p /etc/s6-overlay/s6-rc.d/parataro-core/dependencies.d \
+      /etc/s6-overlay/s6-rc.d/parataro-core-ready/dependencies.d \
+ && printf 'longrun\n' > /etc/s6-overlay/s6-rc.d/parataro-core/type \
+ && : > /etc/s6-overlay/s6-rc.d/parataro-core/dependencies.d/base \
+ && printf 'oneshot\n' > /etc/s6-overlay/s6-rc.d/parataro-core-ready/type \
+ && : > /etc/s6-overlay/s6-rc.d/parataro-core-ready/dependencies.d/parataro-core \
+ && printf '/etc/s6-overlay/s6-rc.d/parataro-core-ready/check\n' > /etc/s6-overlay/s6-rc.d/parataro-core-ready/up \
+ && : > /etc/s6-overlay/s6-rc.d/user/contents.d/parataro-core \
+ && : > /etc/s6-overlay/s6-rc.d/user/contents.d/parataro-core-ready \
+ && chmod 0755 /etc/s6-overlay/s6-rc.d/parataro-core/run \
+      /etc/s6-overlay/s6-rc.d/parataro-core/finish \
+      /etc/s6-overlay/s6-rc.d/parataro-core-ready/check
 
 ENV HERMES_DOCKER_BINARY=/usr/local/bin/parataro-box \
     PARATARO_CONTENT_DIR=/opt/parataro/home \

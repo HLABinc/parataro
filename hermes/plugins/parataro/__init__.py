@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import context as C
+from . import core_client
 from . import files as F
 from . import settings as ST
 from . import lake, slack
@@ -441,6 +442,23 @@ class Plugin:
                 "threads_with_new_replies": threads, "reactions": reactions}
 
     # ------------------------------------------------------------------ 道具
+    def _core_proxy(self, name: str, fallback):
+        """読み取り6道具だけを parataro-core に委譲し、失敗時は Python 実装に戻す。"""
+        def wrapper(args, **kw):
+            if core_client.enabled(name):
+                session_id = kw.get("session_id")
+                run = self._runs.get(session_id or "")
+                try:
+                    ctx = core_client.context_dict(run.ctx, session_id) if run else None
+                    return json.dumps(core_client.call_tool(name, args or {}, ctx), ensure_ascii=False)
+                except core_client.CoreError as e:
+                    log.warning("parataro: core %s failed (%s); falling back", name, e)
+                except Exception as e:  # 直列化の失敗も Python 実装へ戻す。引数や秘密は記録しない
+                    log.warning("parataro: core %s failed (%s); falling back", name, e.__class__.__name__)
+            return fallback(args, **kw)
+        wrapper.__name__ = fallback.__name__
+        return wrapper
+
     def tool_canvas_read(self, args, session_id=None, **_):
         run = self._run_for(session_id)
         cid = args.get("canvas_id") or ""
@@ -955,4 +973,7 @@ def register(ctx):
     for item in tools:
         name, fn, desc, props = item[:4]
         req = item[4] if len(item) > 4 else ()
-        ctx.register_tool(name=name, toolset="parataro", schema=_schema(name, desc, props, req), handler=_safe(fn))
+        handler = _safe(fn)
+        if name in core_client.READ_TOOLS:
+            handler = p._core_proxy(name, handler)
+        ctx.register_tool(name=name, toolset="parataro", schema=_schema(name, desc, props, req), handler=handler)
