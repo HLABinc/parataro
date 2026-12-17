@@ -151,6 +151,7 @@ func main() {
 	if err := loadEnv(os.Getenv("HERMES_HOME")); err != nil {
 		logger.Warn("parataro-core", "warning", "could not load .env", "error", err)
 	}
+	home := os.Getenv("HERMES_HOME")
 	db, err := databasePath()
 	if err != nil {
 		logger.Error("parataro-core", "error", err)
@@ -161,9 +162,13 @@ func main() {
 		logger.Error("parataro-core", "error", err)
 		os.Exit(1)
 	}
+	slack := &parataro.SlackClient{Token: os.Getenv("SLACK_BOT_TOKEN")}
 	core := &parataro.Core{
-		Slack: &parataro.SlackClient{Token: os.Getenv("SLACK_BOT_TOKEN")},
-		Store: store,
+		Slack:        slack,
+		Store:        store,
+		Files:        &parataro.Files{Home: home, Slack: slack},
+		TemplatesDir: filepath.Join(home, "parataro"),
+		StoppedPath:  filepath.Join(home, "parataro.stopped"),
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

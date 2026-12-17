@@ -443,21 +443,61 @@ class Plugin:
 
     # ------------------------------------------------------------------ 道具
     def _core_proxy(self, name: str, fallback):
-        """読み取り6道具だけを parataro-core に委譲し、失敗時は Python 実装に戻す。"""
+        """読み取りは失敗時に Python 実装へ戻す。書き込みは二重実行を避けるため戻さない。"""
+        write = core_client.is_write_tool(name)
+
         def wrapper(args, **kw):
             if core_client.enabled(name):
                 session_id = kw.get("session_id")
                 run = self._runs.get(session_id or "")
                 try:
-                    ctx = core_client.context_dict(run.ctx, session_id) if run else None
-                    return json.dumps(core_client.call_tool(name, args or {}, ctx), ensure_ascii=False)
+                    ctx = core_client.context_dict(run.ctx, session_id, run.run_id, run.trigger) if run else None
+                    result = core_client.call_tool(name, args or {}, ctx)
                 except core_client.CoreError as e:
+                    if write:
+                        log.warning("parataro: core %s failed (%s); not falling back", name, e)
+                        return _err("parataro-core との通信に失敗しました")
                     log.warning("parataro: core %s failed (%s); falling back", name, e)
-                except Exception as e:  # 直列化の失敗も Python 実装へ戻す。引数や秘密は記録しない
+                except Exception as e:  # 引数や秘密は記録しない
+                    if write:
+                        log.warning("parataro: core %s failed (%s); not falling back", name, e.__class__.__name__)
+                        return _err("parataro-core との通信に失敗しました")
                     log.warning("parataro: core %s failed (%s); falling back", name, e.__class__.__name__)
+                else:
+                    if write:
+                        try:
+                            self._sync_write_state(name, args or {}, result, run)
+                        except Exception as e:
+                            log.warning("parataro: core %s post-sync failed (%s)", name, e.__class__.__name__)
+                    return json.dumps(result, ensure_ascii=False)
             return fallback(args, **kw)
         wrapper.__name__ = fallback.__name__
         return wrapper
+
+    def _sync_write_state(self, name: str, args: dict, result: dict, run: Run | None) -> None:
+        """core が成功した書き込みを Python 側の実行状態に反映する。"""
+        if name == "parataro_file_fetch":
+            host_path = result.pop("host_path", None)
+            if result.get("ok") is True and isinstance(host_path, str) and host_path and run is not None:
+                run.fetched.append(host_path)
+            return
+        if result.get("ok") is not True:
+            return
+        if name == "parataro_canvas_create" and run is not None and result.get("canvas_id"):
+            cid = result["canvas_id"]
+            if args.get("target") == "personal":
+                run.ctx = C.with_canvases(run.ctx, cid, self._canvas_of(run.ctx.space_canvas_of))
+            else:
+                run.ctx = C.with_canvases(run.ctx, self._canvas_of(run.ctx.personal_canvas_owner), cid)
+        elif name == "parataro_canvas_write" and run is not None:
+            cid = result.get("canvas_id")
+            if not isinstance(cid, str) or not cid:
+                try:
+                    cid, _owner = self._writable(run, args.get("target"))
+                except Exception:
+                    cid = None
+            if cid:
+                self._canvas_cache.pop(cid, None)
 
     def tool_canvas_read(self, args, session_id=None, **_):
         run = self._run_for(session_id)
@@ -974,6 +1014,6 @@ def register(ctx):
         name, fn, desc, props = item[:4]
         req = item[4] if len(item) > 4 else ()
         handler = _safe(fn)
-        if name in core_client.READ_TOOLS:
+        if name in core_client.READ_TOOLS or core_client.is_write_tool(name):
             handler = p._core_proxy(name, handler)
         ctx.register_tool(name=name, toolset="parataro", schema=_schema(name, desc, props, req), handler=handler)

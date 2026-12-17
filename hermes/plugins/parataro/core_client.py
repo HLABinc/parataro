@@ -1,4 +1,4 @@
-"""parataro-core への Unix ソケットクライアント。読み取り専用の6道具だけを委譲する。"""
+"""parataro-core への Unix ソケットクライアント。読み取り6道具と書き込み7道具を委譲する。"""
 
 from __future__ import annotations
 
@@ -18,26 +18,46 @@ READ_TOOLS = frozenset({
     "parataro_my_records",
 })
 
+WRITE_TOOLS = frozenset({
+    "parataro_canvas_create",
+    "parataro_canvas_write",
+    "parataro_post",
+    "parataro_post_edit",
+    "parataro_post_delete",
+    "parataro_note",
+    "parataro_file_fetch",
+})
+
 
 class CoreError(Exception):
-    """parataro-core へ届かない・失敗した(呼び出し側は Python 実装へ戻す)。"""
+    """parataro-core へ届かない・失敗した(読み取りは Python へ戻し、書き込みは再実行せずエラー)。"""
 
 
 def socket_path() -> str:
     return os.environ.get("PARATARO_CORE_SOCKET") or DEFAULT_SOCKET
 
 
+def is_write_tool(name: str) -> bool:
+    return name in WRITE_TOOLS
+
+
 def enabled(tool_name: str) -> bool:
-    """PARATARO_CORE_TOOLS が空なら常に False。'read' は読み取り6道具すべて。"""
+    """PARATARO_CORE_TOOLS が空なら常に False。'read'/'write'/'all' か道具名の列挙。"""
     raw = os.environ.get("PARATARO_CORE_TOOLS", "")
-    if not raw.strip() or tool_name not in READ_TOOLS:
+    if not raw.strip() or (tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS):
         return False
     names = {name.strip() for name in raw.split(",") if name.strip()}
-    return "read" in names or tool_name in names
+    if "all" in names:
+        return True
+    if "read" in names and tool_name in READ_TOOLS:
+        return True
+    if "write" in names and tool_name in WRITE_TOOLS:
+        return True
+    return tool_name in names
 
 
-def context_dict(ctx, session_id: str | None) -> dict | None:
-    """RunContext を Go の CallContext の JSON キーに合わせて直列化する。"""
+def context_dict(ctx, session_id: str | None, run_id: str = "", trigger: str = "") -> dict | None:
+    """RunContext と実行メタを Go の CallContext の JSON キーに合わせて直列化する。"""
     if ctx is None:
         return None
     return {
@@ -52,6 +72,8 @@ def context_dict(ctx, session_id: str | None) -> dict | None:
         "space_canvas_of": ctx.space_canvas_of,
         "can_post_to_space": bool(ctx.can_post_to_space),
         "readable_canvas_ids": sorted(ctx.readable_canvas_ids or ()),
+        "run_id": run_id or "",
+        "trigger": trigger or "",
     }
 
 
