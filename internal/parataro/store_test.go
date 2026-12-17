@@ -3,7 +3,9 @@ package parataro
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -73,10 +75,10 @@ func TestStorePythonParity(t *testing.T) {
 	t.Run("kv", func(t *testing.T) {
 		storeTestOK(t, s.Put("notified", true))
 		storeTestOK(t, s.Put("notified", fixture.KV))
-		storeTestEqual(t, storeTestResult(s.Get("notified", nil))(t), fixture.KV)
-		storeTestEqual(t, storeTestResult(s.Get("missing", "fallback"))(t), "fallback")
+		storeTestEqual(t, storeTestResult(s.Get(context.Background(), "notified", nil))(t), fixture.KV)
+		storeTestEqual(t, storeTestResult(s.Get(context.Background(), "missing", "fallback"))(t), "fallback")
 		storeTestOK(t, s.Put("null", nil))
-		storeTestEqual(t, storeTestResult(s.Get("null", "fallback"))(t), nil)
+		storeTestEqual(t, storeTestResult(s.Get(context.Background(), "null", "fallback"))(t), nil)
 	})
 	t.Run("runs-usage-and-notes", func(t *testing.T) {
 		storeTestOK(t, s.StartRun("run", "message", ctx, []StoreCanvas{{ID: "FABC", Role: "space"}}))
@@ -90,9 +92,9 @@ func TestStorePythonParity(t *testing.T) {
 		storeTestOK(t, s.AddUsage(str("run"), channel, user, 10, 5))
 		storeTestOK(t, s.AddUsage(str("run"), channel, user, 5, 1))
 		storeTestOK(t, s.AddUsage(nil, "-", "-", 3, 1))
-		storeTestEqual(t, storeTestResult(s.MonthTokens(nil))(t), fixture.MonthTotal)
-		storeTestEqual(t, storeTestResult(s.MonthTokens(&channel))(t), fixture.MonthSpace)
-		storeTestEqual(t, storeTestResult(s.MonthTokens(str("")))(t), int64(0))
+		storeTestEqual(t, storeTestResult(s.MonthTokens(context.Background(), nil))(t), fixture.MonthTotal)
+		storeTestEqual(t, storeTestResult(s.MonthTokens(context.Background(), &channel))(t), fixture.MonthSpace)
+		storeTestEqual(t, storeTestResult(s.MonthTokens(context.Background(), str("")))(t), int64(0))
 	})
 	t.Run("posts-reactions-and-window-stats", func(t *testing.T) {
 		storeTestOK(t, s.RecordPost(channel, &linked, str("run"), &root, &user, true))
@@ -100,8 +102,8 @@ func TestStorePythonParity(t *testing.T) {
 		storeTestOK(t, s.RecordReaction(channel, linked, user, "+1", true))
 		storeTestOK(t, s.RecordReaction(channel, linked, user, "+1", false))
 		for name, match := range map[string]bool{
-			"post": storeTestResult(s.IsBotPost(channel, linked))(t), "thread": storeTestResult(s.IsBotThread(channel, root))(t),
-			"root-as-post": storeTestResult(s.IsBotThread(channel, linked))(t), "foreign": !storeTestResult(s.IsBotPost("C0OTHER", linked))(t),
+			"post": storeTestResult(s.IsBotPost(context.Background(), channel, linked))(t), "thread": storeTestResult(s.IsBotThread(context.Background(), channel, root))(t),
+			"root-as-post": storeTestResult(s.IsBotThread(context.Background(), channel, linked))(t), "foreign": !storeTestResult(s.IsBotPost(context.Background(), "C0OTHER", linked))(t),
 		} {
 			if !match {
 				t.Error(name)
@@ -114,17 +116,17 @@ func TestStorePythonParity(t *testing.T) {
 		}
 		storeTestEqual(t, StoreISO(&fixture.Time), &local)
 		storeTestEqual(t, StoreISO(nil), nil)
-		storeTestEqual(t, storeTestResult(s.ProactiveStats(&channel, &user))(t), fixture.Proactive)
-		storeTestEqual(t, storeTestResult(s.ProactiveStats(nil, str("")))(t), map[string]StorePostStats{})
+		storeTestEqual(t, storeTestResult(s.ProactiveStats(context.Background(), &channel, &user))(t), fixture.Proactive)
+		storeTestEqual(t, storeTestResult(s.ProactiveStats(context.Background(), nil, str("")))(t), map[string]StorePostStats{})
 	})
 	t.Run("shared-schema-snapshot", func(t *testing.T) {
 		// Match the raw X/One usage in patrol/timer callers.
-		storeTestResult(s.X("INSERT INTO patrols (space,job_id,every_minutes,created_at) VALUES (?,?,?,?)", channel, "j1", 20, fixture.Time))(t)
-		storeTestResult(s.X("INSERT INTO timers (job_id,task,due_at,created_at) VALUES (?,?,?,?)", "j2", "later", fixture.Time, fixture.Time))(t)
+		storeTestResult(s.X(context.Background(), "INSERT INTO patrols (space,job_id,every_minutes,created_at) VALUES (?,?,?,?)", channel, "j1", 20, fixture.Time))(t)
+		storeTestResult(s.X(context.Background(), "INSERT INTO timers (job_id,task,due_at,created_at) VALUES (?,?,?,?)", "j2", "later", fixture.Time, fixture.Time))(t)
 		s = storeTestResult(OpenStore(path))(t)
 		got := make(map[string][]StoreRow)
 		for table := range fixture.Snapshot {
-			got[table] = storeTestResult(s.X("SELECT * FROM " + table + " ORDER BY rowid"))(t)
+			got[table] = storeTestResult(s.X(context.Background(), "SELECT * FROM "+table+" ORDER BY rowid"))(t)
 		}
 		for _, key := range []string{"canvases", "tools"} {
 			var value any
@@ -166,7 +168,7 @@ func TestStoreParameterBindings(t *testing.T) {
 		{"nil pointer", (*string)(nil), "null", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := storeTestResult(s.One("SELECT typeof(value) AS kind, value FROM (SELECT ? AS value) /* ignore\n ? */ -- ?\n", tc.val))(t)
+			r := storeTestResult(s.One(context.Background(), "SELECT typeof(value) AS kind, value FROM (SELECT ? AS value) /* ignore\n ? */ -- ?\n", tc.val))(t)
 			storeTestEqual(t, r, StoreRow{"kind": tc.kind, "value": tc.want})
 		})
 	}
@@ -174,19 +176,19 @@ func TestStoreParameterBindings(t *testing.T) {
 		val  any
 		kind string
 	}{{"a\x00b", "text"}, {[]byte{'a', 0, 'b'}, "blob"}} {
-		r := storeTestResult(s.One("SELECT typeof(value) AS kind, hex(value) AS hex FROM (SELECT ? AS value)", tc.val))(t)
+		r := storeTestResult(s.One(context.Background(), "SELECT typeof(value) AS kind, hex(value) AS hex FROM (SELECT ? AS value)", tc.val))(t)
 		storeTestEqual(t, r, StoreRow{"kind": tc.kind, "hex": "610062"})
 	}
 	for _, tc := range []struct {
 		query string
 		args  []any
 	}{{"SELECT ?", nil}, {"SELECT '?'", []any{"too many"}}, {"SELECT ?", []any{struct{}{}}}, {"SELECT :named", nil}, {"SELECT broken", nil}} {
-		if _, err := s.X(tc.query, tc.args...); err == nil {
+		if _, err := s.X(context.Background(), tc.query, tc.args...); err == nil {
 			t.Errorf("accepted invalid call: %s", tc.query)
 		}
 	}
 	storeTestOK(t, s.Put("weird\x00key", "value\x00suffix"))
-	storeTestEqual(t, storeTestResult(s.Get("weird\x00key", nil))(t), "value\x00suffix")
+	storeTestEqual(t, storeTestResult(s.Get(context.Background(), "weird\x00key", nil))(t), "value\x00suffix")
 }
 
 func TestStoreReplacementAndWindows(t *testing.T) {
@@ -195,34 +197,34 @@ func TestStoreReplacementAndWindows(t *testing.T) {
 	storeTestOK(t, s.StartRun("r", "message", nil, nil))
 	storeTestResult(s.Note("r", "old\x00text"))(t)
 	storeTestResult(s.Note("r", "new"))(t)
-	r := storeTestResult(s.One("SELECT hex(note) AS note FROM runs WHERE id=?", "r"))(t)
+	r := storeTestResult(s.One(context.Background(), "SELECT hex(note) AS note FROM runs WHERE id=?", "r"))(t)
 	storeTestEqual(t, r["note"], fmt.Sprintf("%X", "old\x00text\nnew"))
 	long := strings.Repeat("界", 8001)
 	storeTestResult(s.Note("r", long))(t)
-	r = storeTestResult(s.One("SELECT note FROM runs WHERE id=?", "r"))(t)
+	r = storeTestResult(s.One(context.Background(), "SELECT note FROM runs WHERE id=?", "r"))(t)
 	storeTestEqual(t, r["note"], strings.Repeat("界", 8000))
 	storeTestOK(t, s.AddTool("r", "old"))
 	storeTestOK(t, s.AddUsage(str("r"), "C1", "U1", 1, 2))
 	storeTestOK(t, s.StartRun("r", "timer", nil, nil))
-	r = storeTestResult(s.One("SELECT trigger, tools, note, tokens_in, canvases FROM runs WHERE id=?", "r"))(t)
+	r = storeTestResult(s.One(context.Background(), "SELECT trigger, tools, note, tokens_in, canvases FROM runs WHERE id=?", "r"))(t)
 	storeTestEqual(t, r, StoreRow{"trigger": "timer", "tools": "[]", "note": "", "tokens_in": json.Number("0"), "canvases": "[]"})
 
 	for i, tc := range []struct {
 		age                int64
 		proactive, deleted bool
 	}{{0, false, false}, {0, true, true}, {86400, true, false}, {7 * 86400, true, false}, {7*86400 + 1, true, false}} {
-		storeTestResult(s.X("INSERT INTO posts(channel,ts,proactive,deleted,posted_at) VALUES(?,?,?,?,?)", "C1", fmt.Sprint(i), tc.proactive, tc.deleted, now.Unix()-tc.age))(t)
+		storeTestResult(s.X(context.Background(), "INSERT INTO posts(channel,ts,proactive,deleted,posted_at) VALUES(?,?,?,?,?)", "C1", fmt.Sprint(i), tc.proactive, tc.deleted, now.Unix()-tc.age))(t)
 	}
-	stats := storeTestResult(s.ProactiveStats(str("C1"), str("U1")))(t)
+	stats := storeTestResult(s.ProactiveStats(context.Background(), str("C1"), str("U1")))(t)
 	latest := now.Add(-24 * time.Hour).Format("2006-01-02T15:04:05-0700")
 	storeTestEqual(t, stats, map[string]StorePostStats{"space": {1, 2, &latest}, "recipient": {}})
-	if !storeTestResult(s.IsBotPost("C1", "1"))(t) {
+	if !storeTestResult(s.IsBotPost(context.Background(), "C1", "1"))(t) {
 		t.Fatal("deleted posts still count for ownership")
 	}
 	storeTestOK(t, s.RecordPost("C1", nil, nil, nil, nil, false)) // Slack upload may not return a timestamp
-	storeTestEqual(t, storeTestResult(s.One("SELECT COUNT(*) n FROM posts"))(t)["n"], json.Number("5"))
+	storeTestEqual(t, storeTestResult(s.One(context.Background(), "SELECT COUNT(*) n FROM posts"))(t)["n"], json.Number("5"))
 	now = now.AddDate(0, 1, 0)
-	storeTestEqual(t, storeTestResult(s.MonthTokens(nil))(t), int64(0))
+	storeTestEqual(t, storeTestResult(s.MonthTokens(context.Background(), nil))(t), int64(0))
 }
 
 func TestStoreWALConcurrentWriters(t *testing.T) {
@@ -239,8 +241,8 @@ func TestStoreWALConcurrentWriters(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	storeTestEqual(t, storeTestResult(s.MonthTokens(nil))(t), int64(24))
-	storeTestEqual(t, storeTestResult(s.One("PRAGMA journal_mode"))(t)["journal_mode"], "wal")
+	storeTestEqual(t, storeTestResult(s.MonthTokens(context.Background(), nil))(t), int64(24))
+	storeTestEqual(t, storeTestResult(s.One(context.Background(), "PRAGMA journal_mode"))(t)["journal_mode"], "wal")
 }
 
 func TestStorePythonSharedWAL(t *testing.T) {
@@ -291,9 +293,9 @@ print('checked', flush=True)
 	if entries := storeTestResult(filepath.Glob(path + "-wal"))(t); !slices.Contains(entries, path+"-wal") {
 		t.Fatal("the Python process did not keep the WAL open")
 	}
-	storeTestEqual(t, storeTestResult(s.Get("from Python", nil))(t), map[string]any{"nil": nil, "msg": "共有", "count": json.Number("9007199254740993")})
-	storeTestEqual(t, storeTestResult(s.One("SELECT tools FROM runs WHERE id=?", "py-run"))(t)["tools"], `["python"]`)
-	storeTestEqual(t, storeTestResult(s.One("SELECT reaction FROM reactions WHERE channel=?", "C0PY"))(t)["reaction"], "+1")
+	storeTestEqual(t, storeTestResult(s.Get(context.Background(), "from Python", nil))(t), map[string]any{"nil": nil, "msg": "共有", "count": json.Number("9007199254740993")})
+	storeTestEqual(t, storeTestResult(s.One(context.Background(), "SELECT tools FROM runs WHERE id=?", "py-run"))(t)["tools"], `["python"]`)
+	storeTestEqual(t, storeTestResult(s.One(context.Background(), "SELECT reaction FROM reactions WHERE channel=?", "C0PY"))(t)["reaction"], "+1")
 	storeTestOK(t, s.Put("from Go", map[string]any{"text": "引用'\n.database\x00", "count": int64(9007199254740993)}))
 	storeTestOK(t, s.AddUsage(str("py-run"), "C0PY", "U0PY", 5, 6))
 	storeTestResult(s.Note("py-run", "追記"))(t)
@@ -306,5 +308,30 @@ print('checked', flush=True)
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("Python: %v: %s", err, stderr.String())
+	}
+}
+
+func TestStoreContextDuringLockWait(t *testing.T) {
+	s, _ := storeTestDB(t, nil)
+	sq := s.(*storeSQLite)
+	sq.sem <- struct{}{}
+	defer func() { <-sq.sem }()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := s.One(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("One error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("One waited %s, want prompt deadline", elapsed)
+	}
+	canceled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	start = time.Now()
+	if _, err := s.One(canceled, "SELECT 1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("One error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("One waited %s, want prompt cancellation", elapsed)
 	}
 }

@@ -1,6 +1,7 @@
 package parataro
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -23,20 +23,20 @@ import (
 // For binary or NUL-containing columns, select hex(column): sqlite3 -json is
 // lossy on their raw bytes.
 type Store interface {
-	X(sql string, args ...any) ([]StoreRow, error)
-	One(sql string, args ...any) (StoreRow, error)
-	Get(key string, fallback any) (any, error)
+	X(ctx context.Context, sql string, args ...any) ([]StoreRow, error)
+	One(ctx context.Context, sql string, args ...any) (StoreRow, error)
+	Get(ctx context.Context, key string, fallback any) (any, error)
 	Put(key string, value any) error
 	StartRun(id, trigger string, ctx map[string]any, canvases []StoreCanvas) error
 	AddTool(id, tool string) error
 	AddUsage(id *string, space, requester string, in, out int64) error
-	MonthTokens(space *string) (int64, error)
+	MonthTokens(ctx context.Context, space *string) (int64, error)
 	Note(id, text string) (bool, error)
 	RecordPost(channel string, ts, id, threadTS, recipient *string, proactive bool) error
-	IsBotPost(channel, ts string) (bool, error)
-	IsBotThread(channel, threadTS string) (bool, error)
+	IsBotPost(ctx context.Context, channel, ts string) (bool, error)
+	IsBotThread(ctx context.Context, channel, threadTS string) (bool, error)
 	RecordReaction(channel, ts, user, reaction string, added bool) error
-	ProactiveStats(space, recipient *string) (map[string]StorePostStats, error)
+	ProactiveStats(ctx context.Context, space, recipient *string) (map[string]StorePostStats, error)
 }
 
 type StoreRow map[string]any
@@ -57,7 +57,7 @@ type StorePostStats struct {
 type storeSQLite struct {
 	path string
 	now  func() time.Time
-	mu   sync.Mutex // like Python, serialize individual statements, not compound operations
+	sem  chan struct{} // like Python, serialize individual statements, not compound operations
 }
 
 // OpenStore initializes the Python plugin's schema and WAL mode. It does not
@@ -77,25 +77,38 @@ func storeOpen(path string, now func() time.Time) (Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
 	}
-	s := &storeSQLite{path: path, now: now}
-	if _, err := s.exec("PRAGMA journal_mode=WAL;\n" + storeSchema); err != nil {
+	s := &storeSQLite{path: path, now: now, sem: make(chan struct{}, 1)}
+	if _, err := s.exec(context.Background(), "PRAGMA journal_mode=WAL;\n"+storeSchema); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
 // shortcut: one process and new SQLite connection per statement limits throughput; use a persistent driver when the daemon owns the DB.
-func (s *storeSQLite) exec(script string) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *storeSQLite) exec(ctx context.Context, script string) ([]byte, error) {
+	select {
+	case s.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-s.sem }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// No -readonly: opening WAL without its -shm file can require write access.
-	cmd := exec.Command("sqlite3", "-init", os.DevNull, "-batch", "-bail", "-json", s.path)
+	cmd := exec.CommandContext(ctx, "sqlite3", "-init", os.DevNull, "-batch", "-bail", "-json", s.path)
 	cmd.Stdin = strings.NewReader(".timeout 10000\n" + script + "\n;\n")
 	out, err := cmd.Output()
-	if e, ok := err.(*exec.ExitError); ok {
-		return nil, fmt.Errorf("sqlite3: %s", strings.TrimSpace(string(e.Stderr)))
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if e, ok := err.(*exec.ExitError); ok {
+			return nil, fmt.Errorf("sqlite3: %s", strings.TrimSpace(string(e.Stderr)))
+		}
+		return nil, err
 	}
-	return out, err
+	return out, nil
 }
 
 // Only hex digits enter the shell's text expressions; raw strings (including
@@ -147,7 +160,7 @@ func storeBinding(arg any) (string, error) {
 // Match placeholders only outside quoted literals/identifiers and comments.
 var storeSQLToken = regexp.MustCompile("'(''|[^'])*'|\"(\"\"|[^\"])*\"|`(``|[^`])*`|\\[[^\\]]*\\]|--[^\n]*|(?s:/\\*.*?\\*/)|\\?[0-9]*|[:@$][a-zA-Z_0-9]+")
 
-func (s *storeSQLite) X(sql string, args ...any) ([]StoreRow, error) {
+func (s *storeSQLite) X(ctx context.Context, sql string, args ...any) ([]StoreRow, error) {
 	count := 0
 	for _, token := range storeSQLToken.FindAllString(sql, -1) {
 		switch token[0] {
@@ -170,7 +183,7 @@ func (s *storeSQLite) X(sql string, args ...any) ([]StoreRow, error) {
 		fmt.Fprintf(&script, ".parameter set ?%d %s\n", i+1, value)
 	}
 	script.WriteString(sql)
-	out, err := s.exec(script.String())
+	out, err := s.exec(ctx, script.String())
 	if err != nil {
 		return nil, err
 	}
@@ -193,16 +206,16 @@ func storeDecode(data string, out any) error {
 	return nil
 }
 
-func (s *storeSQLite) One(sql string, args ...any) (StoreRow, error) {
-	rows, err := s.X(sql, args...)
+func (s *storeSQLite) One(ctx context.Context, sql string, args ...any) (StoreRow, error) {
+	rows, err := s.X(ctx, sql, args...)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
 	return rows[0], nil
 }
 
-func (s *storeSQLite) Get(key string, fallback any) (any, error) {
-	r, err := s.One("SELECT v FROM kv WHERE k=?", key)
+func (s *storeSQLite) Get(ctx context.Context, key string, fallback any) (any, error) {
+	r, err := s.One(ctx, "SELECT v FROM kv WHERE k=?", key)
 	if r == nil || err != nil {
 		return fallback, err
 	}
@@ -220,7 +233,7 @@ func (s *storeSQLite) Put(key string, value any) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.X("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", key, string(data))
+	_, err = s.X(context.Background(), "INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", key, string(data))
 	return err
 }
 
@@ -237,13 +250,13 @@ func (s *storeSQLite) StartRun(id, trigger string, ctx map[string]any, canvases 
 	if err != nil {
 		return err
 	}
-	_, err = s.X(`INSERT OR REPLACE INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases)
+	_, err = s.X(context.Background(), `INSERT OR REPLACE INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases)
 VALUES(?,?,?,?,?,?,?,?)`, id, s.seconds(), trigger, ctx["kind"], ctx["space"], ctx["requester"], ctx["thread_ts"], string(data))
 	return err
 }
 
 func (s *storeSQLite) AddTool(id, tool string) error {
-	r, err := s.One("SELECT tools FROM runs WHERE id=?", id)
+	r, err := s.One(context.Background(), "SELECT tools FROM runs WHERE id=?", id)
 	if r == nil || err != nil {
 		return err
 	}
@@ -264,23 +277,23 @@ func (s *storeSQLite) AddTool(id, tool string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.X("UPDATE runs SET tools=? WHERE id=?", string(data), id)
+	_, err = s.X(context.Background(), "UPDATE runs SET tools=? WHERE id=?", string(data), id)
 	return err
 }
 
 func (s *storeSQLite) AddUsage(id *string, space, requester string, in, out int64) error {
 	if truthyStr(id) {
-		if _, err := s.X("UPDATE runs SET tokens_in=tokens_in+?, tokens_out=tokens_out+? WHERE id=?", in, out, id); err != nil {
+		if _, err := s.X(context.Background(), "UPDATE runs SET tokens_in=tokens_in+?, tokens_out=tokens_out+? WHERE id=?", in, out, id); err != nil {
 			return err
 		}
 	}
-	_, err := s.X(`INSERT INTO usage_month(month,space,requester,tokens_in,tokens_out) VALUES(?,?,?,?,?)
+	_, err := s.X(context.Background(), `INSERT INTO usage_month(month,space,requester,tokens_in,tokens_out) VALUES(?,?,?,?,?)
 ON CONFLICT(month,space,requester) DO UPDATE SET tokens_in=tokens_in+excluded.tokens_in,
  tokens_out=tokens_out+excluded.tokens_out`, s.now().Local().Format("2006-01"), space, requester, in, out)
 	return err
 }
 
-func (s *storeSQLite) MonthTokens(space *string) (int64, error) {
+func (s *storeSQLite) MonthTokens(ctx context.Context, space *string) (int64, error) {
 	month := s.now().Local().Format("2006-01")
 	query := "SELECT COALESCE(SUM(tokens_in+tokens_out),0) t FROM usage_month WHERE month=?"
 	args := []any{month}
@@ -288,7 +301,7 @@ func (s *storeSQLite) MonthTokens(space *string) (int64, error) {
 		query += " AND space=?"
 		args = append(args, *space)
 	}
-	r, err := s.One(query, args...)
+	r, err := s.One(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -307,7 +320,7 @@ func (s *storeSQLite) MonthTokens(space *string) (int64, error) {
 func (s *storeSQLite) Note(id, text string) (bool, error) {
 	// The CLI's JSON renderer truncates bare TEXT at NUL. Hex preserves the
 	// previous note byte for byte, including any embedded NUL from Python.
-	r, err := s.One("SELECT hex(note) AS note FROM runs WHERE id=?", id)
+	r, err := s.One(context.Background(), "SELECT hex(note) AS note FROM runs WHERE id=?", id)
 	if r == nil || err != nil {
 		return false, err
 	}
@@ -322,33 +335,33 @@ func (s *storeSQLite) Note(id, text string) (bool, error) {
 	if len(runes) > 8000 {
 		runes = runes[len(runes)-8000:]
 	}
-	_, err = s.X("UPDATE runs SET note=? WHERE id=?", string(runes), id)
+	_, err = s.X(context.Background(), "UPDATE runs SET note=? WHERE id=?", string(runes), id)
 	return err == nil, err
 }
 
 func (s *storeSQLite) RecordPost(channel string, ts, id, threadTS, recipient *string, proactive bool) error {
-	_, err := s.X(`INSERT OR IGNORE INTO posts(channel,ts,run_id,thread_ts,recipient,proactive,posted_at)
+	_, err := s.X(context.Background(), `INSERT OR IGNORE INTO posts(channel,ts,run_id,thread_ts,recipient,proactive,posted_at)
 VALUES(?,?,?,?,?,?,?)`, channel, ts, id, threadTS, recipient, proactive, s.seconds())
 	return err
 }
 
-func (s *storeSQLite) IsBotPost(channel, ts string) (bool, error) {
-	r, err := s.One("SELECT 1 FROM posts WHERE channel=? AND ts=?", channel, ts)
+func (s *storeSQLite) IsBotPost(ctx context.Context, channel, ts string) (bool, error) {
+	r, err := s.One(ctx, "SELECT 1 FROM posts WHERE channel=? AND ts=?", channel, ts)
 	return r != nil, err
 }
 
-func (s *storeSQLite) IsBotThread(channel, threadTS string) (bool, error) {
-	r, err := s.One("SELECT 1 FROM posts WHERE channel=? AND (ts=? OR thread_ts=?)", channel, threadTS, threadTS)
+func (s *storeSQLite) IsBotThread(ctx context.Context, channel, threadTS string) (bool, error) {
+	r, err := s.One(ctx, "SELECT 1 FROM posts WHERE channel=? AND (ts=? OR thread_ts=?)", channel, threadTS, threadTS)
 	return r != nil, err
 }
 
 func (s *storeSQLite) RecordReaction(channel, ts, user, reaction string, added bool) error {
-	_, err := s.X("INSERT INTO reactions(channel,ts,user,reaction,added,at) VALUES(?,?,?,?,?,?)",
+	_, err := s.X(context.Background(), "INSERT INTO reactions(channel,ts,user,reaction,added,at) VALUES(?,?,?,?,?,?)",
 		channel, ts, user, reaction, added, s.seconds())
 	return err
 }
 
-func (s *storeSQLite) ProactiveStats(space, recipient *string) (map[string]StorePostStats, error) {
+func (s *storeSQLite) ProactiveStats(ctx context.Context, space, recipient *string) (map[string]StorePostStats, error) {
 	day := s.seconds() - 86400
 	week := s.seconds() - 7*86400
 	out := map[string]StorePostStats{}
@@ -359,7 +372,7 @@ func (s *storeSQLite) ProactiveStats(space, recipient *string) (map[string]Store
 		if !truthyStr(scope.value) {
 			continue
 		}
-		rows, err := s.X("SELECT posted_at FROM posts WHERE proactive=1 AND deleted=0 AND "+scope.column+"=? AND posted_at>=? ORDER BY posted_at DESC",
+		rows, err := s.X(ctx, "SELECT posted_at FROM posts WHERE proactive=1 AND deleted=0 AND "+scope.column+"=? AND posted_at>=? ORDER BY posted_at DESC",
 			scope.value, week)
 		if err != nil {
 			return nil, err
