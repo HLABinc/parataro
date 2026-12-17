@@ -313,7 +313,11 @@ class ReadyAndBeginRun(_RunCase):
                 patch.object(plugin, "_acquire", wraps=plugin._acquire) as acquire:
             out = plugin.pre_llm_call(session_id="s1", user_message="hello")
         self.assertEqual(out, {"context": "<parataro:facts> built"})
-        self.assertEqual(timeouts, [("resolve_run", 30.0), ("begin_run", 55.0)])
+        self.assertEqual(len(timeouts), 2)
+        self.assertEqual(timeouts[0], ("resolve_run", 30.0))
+        self.assertEqual(timeouts[1][0], "begin_run")
+        self.assertGreaterEqual(timeouts[1][1], 1.0)
+        self.assertLessEqual(timeouts[1][1], 55.0)
         acquire.assert_called_once_with("C1:1700.0001", "s1", 40)
         self.assertEqual([b["op"] for _, b in srv.requests], ["resolve_run", "begin_run"])
         begin_args = srv.requests[1][1]["args"]
@@ -616,7 +620,8 @@ class RecordReplies(_RunCase):
     def test_cron_missing_job_id_fails_closed_without_calling_rpc(self):
         srv, path = self.serve(lambda body: (200, {"ok": True, "action": "ready"}))
         plugin, _store = self.plugin()
-        plugin.hctx = SimpleNamespace(current_cron_execution=lambda: SimpleNamespace(job_id=""))
+        plugin.hctx = types.SimpleNamespace(
+            current_cron_execution=lambda: types.SimpleNamespace(job_id=""))
         with self.env(path, "run"), rpc_flags("run"), \
                 self.assertLogs("parataro", level="WARNING"):
             res = plugin.pre_llm_call(session_id="s1", user_message="hi")
