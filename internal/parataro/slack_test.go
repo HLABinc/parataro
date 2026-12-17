@@ -300,3 +300,57 @@ func TestSlackAPIErrorSafety(t *testing.T) {
 		t.Error("transport failure should be a redacted non-SlackError")
 	}
 }
+
+func TestUploadExternalHostValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, rawURL, want string
+	}{
+		{"insecure http", "http://files.slack.com/upload/v1/x", "upload: blocked_host"},
+		{"non-Slack host", "https://evil.example/upload", "upload: blocked_host"},
+		{"userinfo", "https://user:pass@files.slack.com/upload/v1/x", "upload: blocked_host"},
+		{"suffix lookalike", "https://slack.com.evil.example/upload", "upload: blocked_host"},
+		{"invalid URL", "://bad", "upload: blocked_host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}, nil)
+			err := client.UploadExternal(context.Background(), tc.rawURL, []byte("secret"))
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if n := calls.Load(); n != 0 {
+				t.Errorf("requests = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestUploadExternalRejectsRedirect(t *testing.T) {
+	var requests, evilRequests atomic.Int32
+	var bytesSent atomic.Int64
+	client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		n, _ := io.Copy(io.Discard, r.Body)
+		bytesSent.Add(n)
+		w.Header().Set("Location", "https://evil.example/upload")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}, func(r *http.Request) {
+		if r.URL.Host == "evil.example" {
+			evilRequests.Add(1)
+		}
+	})
+	data := []byte("secret")
+	err := client.UploadExternal(context.Background(), "https://files.slack.com/upload/v1/x", data)
+	if err == nil {
+		t.Fatal("UploadExternal succeeded on redirect, want error")
+	}
+	if requests.Load() != 1 || evilRequests.Load() != 0 {
+		t.Errorf("requests = %d (evil %d), want 1 total and 0 to evil host", requests.Load(), evilRequests.Load())
+	}
+	if bytesSent.Load() != int64(len(data)) {
+		t.Errorf("bytes sent = %d, want %d (0 to evil host)", bytesSent.Load(), len(data))
+	}
+}

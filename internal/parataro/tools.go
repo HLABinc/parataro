@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 )
 
-// ErrUnsupportedTool is returned for tool names outside the read-only set this
-// daemon exposes. Side-effecting tools stay in Python until a later phase.
+// ErrUnsupportedTool is returned for tool names this daemon does not expose
+// yet. Scheduled (cron) tools stay in Python until a later phase.
 var ErrUnsupportedTool = errors.New("unsupported tool")
 
 const (
@@ -41,6 +41,8 @@ type CallContext struct {
 	SpaceCanvasOf       *string  `json:"space_canvas_of"`
 	CanPostToSpace      bool     `json:"can_post_to_space"`
 	ReadableCanvasIDs   []string `json:"readable_canvas_ids"`
+	RunID               string   `json:"run_id"`
+	Trigger             string   `json:"trigger"`
 }
 
 // ToolRequest is one tool invocation over the daemon's HTTP/Unix transport.
@@ -59,20 +61,30 @@ type canvasCacheEntry struct {
 	content string
 }
 
-// Core runs the read-only tools on top of the phase 1 Slack/Store code. Only
+// Core runs the parataro tools on top of the phase 1 Slack/Store code. Only
 // metadata and Canvas bodies are cached in memory, never in the database.
+// TemplatesDir holds personal-template.md/default-coc.md ("" means no
+// templates); StoppedPath is the stop marker ("" uses $HERMES_HOME/parataro.stopped);
+// Files configures attachment fetches (nil derives Home from $HERMES_HOME).
 type Core struct {
-	Slack *SlackClient
-	Store Store
-	Now   func() time.Time
+	Slack        *SlackClient
+	Store        Store
+	Now          func() time.Time
+	TemplatesDir string
+	StoppedPath  string
+	Files        *Files
 
 	mu          sync.Mutex
 	canvasCache map[string]canvasCacheEntry
+	canvasLocks map[string]*sync.Mutex
 	botUser     *string
+
+	uploadPollAttempts int
+	uploadPollInterval time.Duration
 }
 
-// CallTool dispatches one read-only tool. Tool-level denials, Slack API errors
-// and Japanese error results come back as the same {"ok":false,"error":...}
+// CallTool dispatches one tool. Tool-level denials, Slack API errors and
+// Japanese error results come back as the same {"ok":false,"error":...}
 // object Python's _safe wrapper returns; only unexpected errors are returned as
 // Go errors.
 func (c *Core) CallTool(ctx context.Context, req ToolRequest) (map[string]any, error) {
@@ -93,6 +105,20 @@ func (c *Core) CallTool(ctx context.Context, req ToolRequest) (map[string]any, e
 		data, err = c.userEmail(ctx, req.Args, req.Context)
 	case "parataro_my_records":
 		data, err = c.myRecords(ctx, req.Args, req.Context)
+	case "parataro_canvas_create":
+		data, err = c.canvasCreate(ctx, req.Args, req.Context)
+	case "parataro_canvas_write":
+		data, err = c.canvasWrite(ctx, req.Args, req.Context)
+	case "parataro_post":
+		data, err = c.post(ctx, req.Args, req.Context)
+	case "parataro_post_edit":
+		data, err = c.postEdit(ctx, req.Args, req.Context)
+	case "parataro_post_delete":
+		data, err = c.postDelete(ctx, req.Args, req.Context)
+	case "parataro_note":
+		data, err = c.note(ctx, req.Args, req.Context)
+	case "parataro_file_fetch":
+		data, err = c.fileFetch(ctx, req.Args, req.Context)
 	default:
 		return nil, ErrUnsupportedTool
 	}

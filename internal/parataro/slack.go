@@ -486,6 +486,36 @@ func (s *SlackClient) Download(ctx context.Context, rawURL string, maxBytes int)
 	return nil, &SlackError{method, "redirects"}
 }
 
+// UploadExternal POSTs raw bytes to the pre-signed upload URL returned by
+// files.getUploadURLExternal. No token is sent to the upload URL.
+func (s *SlackClient) UploadExternal(ctx context.Context, rawURL string, data []byte) error {
+	const method = "upload"
+	u, err := url.Parse(rawURL)
+	if err != nil || !slackDownloadHost(u) {
+		return &SlackError{method, "blocked_host"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(data))
+	if err != nil {
+		return errors.New("invalid Slack upload URL")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", SlackAPIUserAgent)
+	// Upload bytes only ever go to the validated Slack host; never follow redirects.
+	client := s.slackHTTP(30*time.Second, func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse })
+	resp, err := client.Do(req)
+	if err != nil {
+		return slackIOError(ctx, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Slack upload: http_%d", resp.StatusCode)
+	}
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return slackIOError(ctx, err)
+	}
+	return nil
+}
+
 func (s *SlackClient) slackDownloadHop(ctx context.Context, transport http.RoundTripper, endpoint string, maxBytes int) ([]byte, *string, error) {
 	const method = "download"
 	hop, cancel := context.WithTimeout(ctx, 30*time.Second)

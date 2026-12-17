@@ -169,14 +169,12 @@ func TestToolsPythonParity(t *testing.T) {
 	}
 }
 
-func TestOnlyReadOnlyToolsAreExposed(t *testing.T) {
-	sideEffecting := []string{
-		"parataro_canvas_create", "parataro_canvas_write", "parataro_post",
-		"parataro_post_edit", "parataro_post_delete", "parataro_file_fetch",
+func TestUnimplementedCronToolsAreRejected(t *testing.T) {
+	unsupported := []string{
 		"parataro_patrol_set", "parataro_timer_set", "parataro_timer_cancel",
-		"parataro_note", "", "unknown",
+		"", "unknown",
 	}
-	for _, name := range sideEffecting {
+	for _, name := range unsupported {
 		if _, err := (&Core{}).CallTool(context.Background(), ToolRequest{Tool: name}); !errors.Is(err, ErrUnsupportedTool) {
 			t.Errorf("CallTool(%q) error = %v, want ErrUnsupportedTool", name, err)
 		}

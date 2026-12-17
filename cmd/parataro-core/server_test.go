@@ -446,7 +446,7 @@ func TestOversizedAndUnsupportedToolsRejected(t *testing.T) {
 	}
 
 	resp, err = client.Post("http://unix/tool", "application/json",
-		strings.NewReader(`{"tool":"parataro_post","args":{"text":"hi"}}`))
+		strings.NewReader(`{"tool":"parataro_patrol_set","args":{"every_minutes":30}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
