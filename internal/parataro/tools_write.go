@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -640,6 +641,51 @@ func (c *Core) note(ctx context.Context, args map[string]any, cc *CallContext) (
 		return nil, err
 	}
 	return map[string]any{"noted": noted}, nil
+}
+
+func (c *Core) react(ctx context.Context, args map[string]any, cc *CallContext) (map[string]any, error) {
+	channel, err := argString(args, "channel")
+	if err != nil {
+		return nil, err
+	}
+	ts, err := argString(args, "ts")
+	if err != nil {
+		return nil, err
+	}
+	name, err := argString(args, "name")
+	if err != nil {
+		return nil, err
+	}
+	run, err := requireContext(cc)
+	if err != nil {
+		return nil, err
+	}
+	stopped, err := c.stopped()
+	if err != nil {
+		return nil, err
+	}
+	if stopped {
+		return nil, toolFailure("全体停止中のため付けません")
+	}
+	if channel == "" && truthyStr(run.ChatID) {
+		channel = *run.ChatID
+	}
+	if !(truthyStr(run.ChatID) && channel == *run.ChatID) && !(truthyStr(run.Space) && channel == *run.Space) {
+		return nil, toolFailure("今いる場の投稿にだけ付けられます")
+	}
+	name = strings.Trim(name, ":")
+	if ts == "" || name == "" {
+		return nil, toolFailure("ts と name が要ります")
+	}
+	if _, err := c.Slack.Call(ctx, "reactions.add", map[string]any{
+		"channel": channel, "timestamp": ts, "name": name,
+	}, SlackCallOptions{}); err != nil {
+		var se *SlackError
+		if !errors.As(err, &se) || se.Code != "already_reacted" {
+			return nil, err
+		}
+	}
+	return map[string]any{"reacted": true, "channel": channel, "name": name}, nil
 }
 
 func (c *Core) filesConfig() (*Files, error) {

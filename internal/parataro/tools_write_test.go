@@ -407,6 +407,9 @@ func TestToolsWriteArgumentsRejectWrongTypes(t *testing.T) {
 		{"parataro_post_edit", "text", "string"},
 		{"parataro_post_delete", "channel", "string"},
 		{"parataro_post_delete", "ts", "string"},
+		{"parataro_react", "channel", "string"},
+		{"parataro_react", "ts", "string"},
+		{"parataro_react", "name", "string"},
 		{"parataro_note", "text", "string"},
 		{"parataro_file_fetch", "file_id", "string"},
 	}
@@ -682,6 +685,134 @@ func TestCanvasCreateEmptyTemplates(t *testing.T) {
 	if markdown != "" {
 		t.Fatalf("template fallback markdown = %#v, want empty string", markdown)
 	}
+}
+
+func TestReact(t *testing.T) {
+	cc := &CallContext{
+		SessionID: "s1", Kind: "public_channel", Requester: str("U1"), Space: str("C1"),
+		ChatID: str("C1"), PersonalCanvasOwner: str("U1"), SpaceCanvasOf: str("C1"),
+		CanPostToSpace: true, RunID: "r1", Trigger: "message",
+	}
+	t.Run("success defaults channel and trims name", func(t *testing.T) {
+		var calls atomic.Int32
+		var gotMethod, gotPath, gotContentType string
+		var gotBody []byte
+		client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			gotMethod, gotPath, gotContentType = r.Method, r.URL.Path, r.Header.Get("Content-Type")
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			gotBody = body
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}, nil)
+		core := &Core{Slack: client}
+		got, err := core.CallTool(context.Background(), ToolRequest{
+			Tool: "parataro_react", Args: map[string]any{"ts": "T1", "name": ":eyes:"}, Context: cc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameJSON(t, got, map[string]any{"ok": true, "reacted": true, "channel": "C1", "name": "eyes"})
+		if calls.Load() != 1 {
+			t.Fatalf("Slack calls = %d, want 1", calls.Load())
+		}
+		if gotMethod != http.MethodPost || gotPath != "/api/reactions.add" || !strings.HasPrefix(gotContentType, "application/json") {
+			t.Fatalf("Slack request = %s %s Content-Type %q", gotMethod, gotPath, gotContentType)
+		}
+		var params map[string]any
+		dec := json.NewDecoder(bytes.NewReader(gotBody))
+		dec.UseNumber()
+		if err := dec.Decode(&params); err != nil {
+			t.Fatalf("request body %q: %v", gotBody, err)
+		}
+		sameJSON(t, params, map[string]any{"channel": "C1", "timestamp": "T1", "name": "eyes"})
+	})
+
+	t.Run("other channel refused", func(t *testing.T) {
+		var calls atomic.Int32
+		client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}, nil)
+		core := &Core{Slack: client}
+		got, err := core.CallTool(context.Background(), ToolRequest{
+			Tool: "parataro_react", Args: map[string]any{"channel": "C9", "ts": "T1", "name": "eyes"}, Context: cc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameJSON(t, got, map[string]any{"ok": false, "error": "今いる場の投稿にだけ付けられます"})
+		if calls.Load() != 0 {
+			t.Fatalf("Slack calls = %d, want 0", calls.Load())
+		}
+	})
+
+	t.Run("stopped refused", func(t *testing.T) {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, "parataro.stopped"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HERMES_HOME", home)
+		var calls atomic.Int32
+		client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}, nil)
+		core := &Core{Slack: client}
+		got, err := core.CallTool(context.Background(), ToolRequest{
+			Tool: "parataro_react", Args: map[string]any{"ts": "T1", "name": "eyes"}, Context: cc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameJSON(t, got, map[string]any{"ok": false, "error": "全体停止中のため付けません"})
+		if calls.Load() != 0 {
+			t.Fatalf("Slack calls = %d, want 0", calls.Load())
+		}
+	})
+
+	t.Run("empty ts or name refused", func(t *testing.T) {
+		for _, args := range []map[string]any{
+			{"name": "eyes"},
+			{"ts": "T1"},
+			{"ts": "T1", "name": "::"},
+		} {
+			var calls atomic.Int32
+			client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}, nil)
+			core := &Core{Slack: client}
+			got, err := core.CallTool(context.Background(), ToolRequest{
+				Tool: "parataro_react", Args: args, Context: cc,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sameJSON(t, got, map[string]any{"ok": false, "error": "ts と name が要ります"})
+			if calls.Load() != 0 {
+				t.Fatalf("Slack calls = %d, want 0 for args %v", calls.Load(), args)
+			}
+		}
+	})
+
+	t.Run("already_reacted is success", func(t *testing.T) {
+		client := slackTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":false,"error":"already_reacted"}`)
+		}, nil)
+		core := &Core{Slack: client}
+		got, err := core.CallTool(context.Background(), ToolRequest{
+			Tool: "parataro_react", Args: map[string]any{"ts": "T1", "name": "eyes"}, Context: cc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameJSON(t, got, map[string]any{"ok": true, "reacted": true, "channel": "C1", "name": "eyes"})
+	})
 }
 
 func TestPostStoppedMarkerFromHermesHome(t *testing.T) {

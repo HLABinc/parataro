@@ -275,6 +275,38 @@ class Tools(unittest.TestCase):
         self.p.on_session_end(session_id="s2")
         self.assertFalse(f.exists())            # s2 が終われば消える
 
+    def test_react_adds_stamp_only_to_current_channel(self):
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=False))
+        out = json.loads(self.p.tool_react({"ts": "9.9", "name": ":eyes:"}, session_id="s1"))
+        self.assertEqual(out, {"ok": True, "reacted": True, "channel": "C1", "name": "eyes"})
+        self.assertEqual(self.calls[-1], ("reactions.add", {"channel": "C1", "timestamp": "9.9", "name": "eyes"}))
+        n = len(self.calls)
+        with self.assertRaisesRegex(PermissionError, "^今いる場の投稿にだけ付けられます$"):
+            self.p.tool_react({"channel": "C9", "ts": "9.9", "name": "eyes"}, session_id="s1")
+        self.assertEqual(len(self.calls), n)
+        for args in ({"name": "eyes"}, {"ts": "9.9"}, {"ts": "9.9", "name": "::"}):
+            self.assertEqual(json.loads(self.p.tool_react(args, session_id="s1")),
+                             {"ok": False, "error": "ts と name が要ります"})
+        self.assertEqual(len(self.calls), n)
+        (self.home / "parataro.stopped").touch()
+        self.assertEqual(json.loads(self.p.tool_react({"ts": "9.9", "name": "eyes"}, session_id="s1")),
+                         {"ok": False, "error": "全体停止中のため付けません"})
+        self.assertEqual(len(self.calls), n)
+
+    def test_react_already_reacted_is_success_other_slack_error_is_error(self):
+        self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",
+                               channel_info=PUB, scheduled=False))
+        for error, ok in (("already_reacted", True), ("ratelimited", False)):
+            with self.subTest(error=error), \
+                    unittest.mock.patch.object(P.slack, "call", side_effect=P.slack.SlackError("reactions.add", error)):
+                out = json.loads(P._safe(self.p.tool_react)({"ts": "9.9", "name": "eyes"}, session_id="s1"))
+                self.assertEqual(out["ok"], ok)
+                if ok:
+                    self.assertEqual(out, {"ok": True, "reacted": True, "channel": "C1", "name": "eyes"})
+                else:
+                    self.assertEqual(out["error"], "Slack: ratelimited")
+
     def test_stop_blocks_posting(self):
         (self.home / "parataro.stopped").touch()
         self.run_ctx(C.resolve(chat_id="C1", chat_type="group", user_id="U1", thread_id=None, message_text="",

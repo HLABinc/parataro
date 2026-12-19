@@ -1,4 +1,4 @@
-"""parataro-core クライアントと読み取り6道具・書き込み7道具プロキシの単体テスト。Hermes も Slack もなしで動く。"""
+"""parataro-core クライアントと読み取り6道具・書き込み8道具プロキシの単体テスト。Hermes も Slack もなしで動く。"""
 
 import http.server
 import importlib
@@ -34,11 +34,11 @@ class Flag(unittest.TestCase):
                 for tool in cc.READ_TOOLS | cc.WRITE_TOOLS | set(cron):
                     self.assertFalse(cc.enabled(tool), tool)
 
-    def test_write_tools_are_the_seven(self):
+    def test_write_tools_are_the_eight(self):
         self.assertEqual(cc.WRITE_TOOLS, frozenset({
             "parataro_canvas_create", "parataro_canvas_write", "parataro_post",
-            "parataro_post_edit", "parataro_post_delete", "parataro_note",
-            "parataro_file_fetch",
+            "parataro_post_edit", "parataro_post_delete", "parataro_react",
+            "parataro_note", "parataro_file_fetch",
         }))
 
     def test_is_write_tool(self):
@@ -61,14 +61,14 @@ class Flag(unittest.TestCase):
             for tool in cc.WRITE_TOOLS | {"parataro_patrol_set", "parataro_timer_set", "parataro_timer_cancel"}:
                 self.assertFalse(cc.enabled(tool), tool)
 
-    def test_write_enables_only_the_seven_write_tools(self):
+    def test_write_enables_only_the_eight_write_tools(self):
         with patch.dict(os.environ, {"PARATARO_CORE_TOOLS": "write"}):
             for tool in cc.WRITE_TOOLS:
                 self.assertTrue(cc.enabled(tool), tool)
             for tool in cc.READ_TOOLS | {"parataro_patrol_set", "parataro_timer_set", "parataro_timer_cancel"}:
                 self.assertFalse(cc.enabled(tool), tool)
 
-    def test_all_enables_all_thirteen_but_not_cron_or_unknown(self):
+    def test_all_enables_all_fourteen_but_not_cron_or_unknown(self):
         with patch.dict(os.environ, {"PARATARO_CORE_TOOLS": "all"}):
             for tool in cc.READ_TOOLS | cc.WRITE_TOOLS:
                 self.assertTrue(cc.enabled(tool), tool)

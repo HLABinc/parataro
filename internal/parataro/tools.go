@@ -119,6 +119,8 @@ func (c *Core) CallTool(ctx context.Context, req ToolRequest) (map[string]any, e
 		data, err = c.postEdit(ctx, req.Args, req.Context)
 	case "parataro_post_delete":
 		data, err = c.postDelete(ctx, req.Args, req.Context)
+	case "parataro_react":
+		data, err = c.react(ctx, req.Args, req.Context)
 	case "parataro_note":
 		data, err = c.note(ctx, req.Args, req.Context)
 	case "parataro_file_fetch":

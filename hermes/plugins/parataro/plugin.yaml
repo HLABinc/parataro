@@ -10,6 +10,7 @@ provides_tools:
   - parataro_post
   - parataro_post_edit
   - parataro_post_delete
+  - parataro_react
   - parataro_thread_read
   - parataro_file_fetch
   - parataro_patrol_set

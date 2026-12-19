@@ -880,6 +880,24 @@ class Plugin:
         self.store.x("UPDATE posts SET deleted=1 WHERE channel=? AND ts=?", (ch, ts))
         return _ok({"deleted": True})
 
+    def tool_react(self, args, session_id=None, **_):
+        run = self._run_for(session_id)
+        if _stopped():
+            return _err("全体停止中のため付けません")
+        ch = args.get("channel") or run.ctx.chat_id
+        if ch not in {c for c in (run.ctx.chat_id, run.ctx.space) if c}:
+            raise PermissionError("今いる場の投稿にだけ付けられます")
+        ts = args.get("ts") or ""
+        name = (args.get("name") or "").strip(":")
+        if not ts or not name:
+            return _err("ts と name が要ります")
+        try:
+            slack.call("reactions.add", channel=ch, timestamp=ts, name=name)
+        except slack.SlackError as e:
+            if e.error != "already_reacted":
+                raise
+        return _ok({"reacted": True, "channel": ch, "name": name})
+
     def tool_thread_read(self, args, session_id=None, **_):
         run = self._run_for(session_id)
         ch = run.ctx.space or run.ctx.space_canvas_of  # split view では開いているチャンネルも読める(本人がメンバーの場合だけ)
@@ -1285,6 +1303,9 @@ def register(ctx):
           "attachment": {"type": "object", "properties": {"filename": S, "content": S}}}, ["text"]),
         ("parataro_post_edit", p.tool_post_edit, "自分の投稿を編集する。", {"channel": S, "ts": S, "text": S}, ["channel", "ts", "text"]),
         ("parataro_post_delete", p.tool_post_delete, "自分の投稿を取り消す。", {"channel": S, "ts": S}, ["channel", "ts"]),
+        ("parataro_react", p.tool_react,
+         "今いる場の投稿にリアクション(スタンプ)を付ける。name は絵文字名(例: thumbsup, one, keycap_ten)。ts は付ける投稿の ts。channel を省くと今いる場。",
+         {"channel": S, "ts": S, "name": S}, ["ts", "name"]),
         ("parataro_thread_read", p.tool_thread_read, "今いる Space の投稿(thread_ts を渡せばそのスレッド)を読む。",
          {"thread_ts": S, "days": {"type": "integer"}}),
         ("parataro_file_fetch", p.tool_file_fetch,

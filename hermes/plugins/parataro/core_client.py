@@ -1,4 +1,4 @@
-"""parataro-core への Unix ソケットクライアント。読み取り6道具と書き込み7道具を委譲する。"""
+"""parataro-core への Unix ソケットクライアント。読み取り6道具と書き込み8道具を委譲する。"""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ WRITE_TOOLS = frozenset({
     "parataro_post",
     "parataro_post_edit",
     "parataro_post_delete",
+    "parataro_react",
     "parataro_note",
     "parataro_file_fetch",
 })
