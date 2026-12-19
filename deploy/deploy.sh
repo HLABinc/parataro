@@ -157,7 +157,11 @@ remember_prev() {  # 1つでも変わるときだけ全部を控える(同じ版
         [ -n "$cid" ] || die "$svc のコンテナがありません。戻せないので切り替えません(docker compose up -d --no-build で先に揃える)"
         old=$(docker_cmd inspect --format '{{.Image}}' "$cid")
         [ "$old" = "$(docker_cmd image inspect --format '{{.Id}}' "parataro-dev/$svc:$TAG")" ] || changed=1
-        tags="$tags $svc=$old"
+        if docker_cmd image inspect "$old" >/dev/null 2>&1; then
+            tags="$tags $svc=$old"
+        else  # 旧版のイメージが消えている(build.sh より前の版で組んだとき)。:prev は前のまま
+            say "$svc の今のイメージが残っていないので、:prev は前のまま使います"
+        fi
     done
     if [ "$changed" = 0 ]; then ROLLBACK_TAG=$TAG; return 0; fi  # 同じ版なので、失敗しても版は戻さない
     for t in $tags; do docker_cmd tag "${t#*=}" "parataro-dev/${t%%=*}:prev"; done

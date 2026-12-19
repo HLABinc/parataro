@@ -8,6 +8,15 @@ set -eu
 DATA=$(data_dir)
 docker_check
 
+# 動いている版に :running を付けて残す。containerd のイメージストアでは :dev を付け替えると
+# タグの無くなった旧版が消え、deploy.sh が :prev に控えられなくなる。
+for svc in $SERVICES; do
+    cid=$(compose ps -aq "$svc" 2>/dev/null || true)
+    [ -n "$cid" ] || continue
+    img=$(docker_cmd inspect --format '{{.Image}}' "$cid")
+    docker_cmd tag "$img" "parataro-dev/$svc:running" 2>/dev/null || true
+done
+
 if [ "$PLATFORM" = nas ]; then
     nas_env_check
     nas_check_space "$DATA"
