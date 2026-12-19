@@ -1,0 +1,243 @@
+# parataro 用の日本語上書き。$HERMES_HOME/locales/ja.yaml として bundled ja.yaml の上に重なる(agent/i18n.py)。
+# ルール: Hermes・エージェント・セッション・ゲートウェイ・config.yaml・CLI・ホストコマンドは
+#         ユーザーに見せない。直せないときは「管理者に伝えてください」。声は SOUL.md の parataro。
+approval:
+  timeout: "      ⏱ {waited} 以内にお返事がなかったため、実行しませんでした。必要ならもう一度頼んでください。変えたいときは管理者に伝えてください(上限の目安: {suggested} 秒)。"
+gateway:
+  approval_expired: "⚠️ 確認の有効期限が切れました(もう待っていません)。もう一度頼んでください。"
+  draining: "⏳ 止まる前に {count} 件の処理の終わりを待っています..."
+  config_read_failed: "⚠️ 設定を読み込めませんでした: {error}"
+  config_save_failed: "⚠️ 設定を保存できませんでした: {error}"
+  help:
+    header: "📖 **parataro のコマンド**\n"
+  status:
+    header: "📊 **parataro の状態**"
+  pause:
+    already_paused: "⏸️ parataro はすでに止まっています{suffix}。動かすには `/pause off` を使ってください。"
+    not_paused: "parataro は止まっていません。"
+  busy:
+    reject_model: "いま対応中です。終わるのを待つか、先に /stop してからモデルを切り替えてください。"
+    reject_codex_runtime: "いま対応中です。終わるのを待つか、先に /stop してから切り替えてください。"
+    reject_moa: "いま対応中です。終わるのを待つか、先に /stop してから /moa を使ってください。"
+    drain_queued: "⏳ parataro は{action}です。戻ったら続けて対応します。"
+    drain_rejected: "⏳ parataro は{action}のため、いまは受け付けていません。少し待ってから送り直してください。"
+    drain_rejected_new_work: "⏳ parataro は{action}のため、いまは新しい依頼を受け付けていません。少し待ってから送り直してください。"
+    demoted_tail: "。いまの作業が終わったら対応します(/stop ですべて取り消せます)。"
+    running_tool: "作業中"
+    steered_subagents_head: "⏩ 途中のメッセージを受け取りました"
+    steered_subagents_tail: "。次の区切りで反映します。"
+    steered_head: "⏩ 途中のメッセージを受け取りました"
+    steered_tail: "。次の区切りで反映します。"
+    redirected_head: "↪ 途中のメッセージを受け取りました"
+    redirected_tail: "。内容に合わせて進め方を変えます。"
+    subagent_working_head: "⏳ 作業を続けています"
+    compressing_head: "⏳ これまでの会話を整理しています"
+    queued_head: "⏳ 受け取りました"
+    queued_tail: "。いまの作業が終わったら対応します。"
+    interrupting_head: "⚡ いまの作業を止めています"
+    interrupting_tail: "。すぐに対応します。"
+    slash_rejected: "⏳ いま対応中なので `/{command}` は使えません。返事を待つか、先に `/stop` してください。"
+    reject_goal: "いま対応中です。/goal status・pause・clear・wait を使うか、新しい目標を決める前に /stop してください。"
+    reject_loop: "いま対応中です。/loop status・pause・stop を使うか、新しい繰り返しを決める前に /stop してください。"
+    draining_maintenance: "⏳ parataro はいま整備中で、新しい依頼を受け付けていません。少し待ってから送り直してください。"
+    another_turn_running: "⏳ この会話ではまだ前の対応が続いています。終わってから送り直してください。"
+    setup_timeout: "⏳ 準備が進まなかったので取り消しました。もう一度送ってください。"
+    setup_waiting: "⏳ まだ準備中です({minutes} 分経過)。メッセージは順番待ちです。/stop ですべて取り消せます。"
+    behavior_queue_short: "次の番に回す"
+    behavior_steer_short: "いまの作業に途中で伝える"
+    behavior_steer_long: "メッセージはいまの作業に途中で伝わります(次の区切りで)。"
+    behavior_interrupt_short: "いまの作業を止める"
+    behavior_queue_long: "parataro が対応中の間、メッセージは次のターンに回されます。"
+    behavior_interrupt_long: "parataro が対応中の間、メッセージはいまの実行を止めます。"
+  approve:
+    once_singular: "✅ 実行を許可しました。続けます..."
+    once_plural: "✅ 実行を許可しました ({count} 件)。続けます..."
+    session_singular: "✅ 実行を許可しました。続けます..."
+    session_plural: "✅ 実行を許可しました ({count} 件)。続けます..."
+    always_singular: "✅ 実行を許可しました。続けます..."
+    always_plural: "✅ 実行を許可しました ({count} 件)。続けます..."
+  deny:
+    denied_reason_singular: "❌ 取りやめました。理由を伝えました: \"{reason}\""
+    denied_reason_plural: "❌ 取りやめました ({count} 件)。理由を伝えました: \"{reason}\""
+  background:
+    no_credentials: "❌ モデルへのサインインが設定されていないため、バックグラウンドタスクを始められませんでした。/login を使うか、管理者に伝えてください。"
+  bundles:
+    none: "スキルバンドルはインストールされていません。作りたいときは管理者に伝えてください。\nディレクトリ: `{dir}`"
+    none_plain: "スキルバンドルはインストールされていません。作りたいときは管理者に伝えてください。\nディレクトリ: {dir}"
+  compress:
+    aux_failed: "ℹ️ 設定された圧縮モデル `{model}` が失敗しました ({error})。メインのモデルで復旧しました — 会話は無事です — 繰り返す場合は管理者に伝えてください。"
+    aborted: "⚠️ 圧縮を中止しました ({error})。メッセージは消えていません — 会話はそのままです。/compress で試し直すか、/new で新しい会話を始めてください。繰り返す場合は管理者に伝えてください。"
+    summary_failed: "⚠️ 要約の生成に失敗しました ({error})。{count} 件の履歴メッセージが消え、プレースホルダーに置き換わりました。前の内容は戻せません。管理者に伝えてください。"
+    hygiene_failed: "⚠️ 会話履歴の短縮に失敗したため、すべてをそのまま保持しました。/compress で試し直すか、/new で新しく始めてください。繰り返し起きる場合は管理者に伝えてください。"
+    hygiene_timeout_doctor_hint: " 繰り返し起きる場合は管理者に伝えてください。"
+  confirm:
+    destructive_optout: "\n\nℹ️ 今後の /clear、/new、/reset、/undo は確認なしで実行されます。確認を戻したいときは管理者に伝えてください。"
+    destructive_optout_save_failed: "\n\n⚠️ この設定を保存できなかったため、/clear、/new、/reset、/undo は次回も確認します。管理者に伝えてください。"
+  context:
+    cache_unknown_runtime: "プロンプトキャッシュ: 不明 (この実行環境は独自のキャッシュ設定を使い、ここからは観測できません)。"
+  debug:
+    full_logs_hint: "完全なログの共有は管理者にお願いしてください。"
+    local_refused: "`/debug local` はチャットからは使えません。要約レポートを共有するには `/debug upload` を送ってください。"
+    nous_refused: "ここからは Nous へのプライベート共有はできません。管理者に伝えてください。`/debug upload` は代わりに要約を共有します。"
+    share_hint: "サポートが必要なときは、このリンクを管理者に共有してください。"
+  diff:
+    not_enabled: "チェックポイントが有効になっていないため、会話のベースラインがありません。使いたい場合は管理者に伝えてください。\n通常の /diff は引き続き使えます。"
+  errors:
+    auth_failed: "⚠️ AI モデルサービスへのサインインに失敗しました。/login でやり直すか、管理者に伝えてください。"
+    connection_interrupted: "⚠️ AI モデルサービスへの接続が途中で切れました — たいてい一時的です。/retry で試し直し、繰り返す場合は管理者に伝えてください。"
+    connection_unknown: "⚠️ AI モデルサービスに接続できませんでした。/retry で試し直し、続く場合は管理者に伝えてください。"
+    unreachable: "⚠️ AI モデルサービスにいまつながりません。少し待って /retry を使い、続く場合は管理者に伝えてください。"
+    no_credentials: "⚠️ AI モデルサービスに接続できなかったため、このメッセージは処理されませんでした。/login でやり直すか、/model で別のモデルを選んでください。続く場合は管理者に伝えてください。"
+    provider_kept_failing: "⚠️ AI モデルサービスの失敗が続きました。/retry で試し直すか、/model でモデルを切り替えてください。続く場合は管理者に伝えてください。"
+    generic_failed: "⚠️ 問題が起きて、この返答を完了できませんでした。/retry で試し直すか、/new で新しい会話を始めてください。繰り返す場合は管理者に伝えてください。"
+    generic_failed_with_hint: "⚠️ 問題が起きて、この返答を完了できませんでした。{hint}\n/retry で試し直すか、/new で新しい会話を始めてください。繰り返す場合は管理者に伝えてください。"
+    hint_auth: " AI モデルサービスへのサインインが切れたか、キーが違います。/login でやり直すか、管理者に `{relogin}` を伝えてください。"
+    workspace_unavailable: "⚠️ このチャットの作業フォルダーが見つかりません({path})。そのためメッセージは実行されませんでした。管理者に伝えてください。"
+  exec_approval:
+    header: "parataro が次の操作をしてよいか確認しています"
+    reason_label: "確認の理由"
+    default_reason: "確認が必要な操作"
+    smart_deny_line: "スマート拒否: 今回のこの1回の操作だけを上書きします。"
+    smart_deny_heading: "⚠️ **スマート拒否 — この1回だけの上書き:**"
+    timed_out_notice: "⌛ {window}お返事がなかったので、実行しませんでした。必要ならもう一度頼んでください。"
+    action_once: "実行する"
+    action_session: "この会話の間は許可"
+    action_always: "いつも許可"
+    action_deny: "やめる"
+    deadline: "{window}以内にお返事がなければ実行しません。"
+    not_requester: "この確認に答えられるのは {requester} さんだけです。"
+    not_requester_admins_only: "この確認に答えられるのは管理者か登録済みの承認者だけです。"
+    text_choice_once: "1 回だけ実行するには `{prefix}approve`"
+    text_choice_session: "この会話の間このパターンを許可するには `{prefix}approve session`"
+    text_choice_always: "いつも許可するには `{prefix}approve always`"
+    text_choice_deny: "やめるには `{prefix}deny`"
+    truncated_full_above: "プレビューは省略しています: 全文({total} 文字)は上のメッセージにあります。"
+    truncated_deny_only: "プレビューは省略しています({total} 文字)。ここに全文を表示できなかったため、「やめる」だけを選べます。"
+    text_prompt_deny_only: "確認の全文がこのプラットフォームには長すぎるため、「やめる」だけを選べます。"
+  heartbeat:
+    set: "♥ ハートビートを設定しました ({interval} ごと): {prompt}\nこの会話がアイドルの間、間隔ごとに通常のターンとして動きます。ずっと続くスケジュールにしたいときは管理者に伝えてください。"
+  kanban:
+    truncated_suffix: "… (切り詰めました。全文は管理者に確認してください)"
+    ping:
+      gave_up: "⛔ {head} はブロックされました: {count}{last}。原因を直してから管理者に {task_id} を伝えてください。"
+  model:
+    saved_global: "設定に保存しました (`--global`)"
+    err_skew: "動いているコード({boot_rev})とディスク上のコード({disk_rev})がずれています。このままでは切り替えられません。管理者に伝えてください。"
+    err_config_not_updated: "設定を保存できませんでした ({error})。管理者に伝えてください。"
+    err_stale_override: "設定に保存しましたが、古い上書き設定を消せませんでした ({error})。"
+  notify:
+    no_home_channel: "📬 {platform} のホームチャンネルが設定されていません。ホームチャンネルは、parataro が予約ジョブの結果や他の場所からのメッセージを届ける場所です。\n\nこのチャットをホームチャンネルにするには {sethome_cmd} と入力してください。不要な場合は無視してください。"
+  pairing:
+    code_reply: "こんにちは！まだあなたを認識できていないため、管理者が許可するまで返信できません。\n\nあなたのコード: `{code}` (有効期間 {validity})\n\nこのコードを管理者に渡してください(管理者向け: {approve_cmd})。許可されたら、メッセージをもう一度送ってください。"
+  platform:
+    paused: "✓ {name} を一時停止しました。再開するには `/platform resume {name}` を使ってください。直らない場合は管理者に伝えてください。"
+  progress:
+    task_card_title: "parataro が作業中です"
+    timeout_hint: "もう一度試すか、/reset で新しく始めてください。繰り返す場合は管理者に伝えてください。"
+  reload_mcp:
+    always_followup: "ℹ️ 今後の `/reload-mcp` は確認なしで実行されます。確認を戻したいときは管理者に伝えてください。"
+  reset:
+    header_default: "✨ 会話をリセットしました。新たに始めます。"
+    header_new: "✨ 新しい会話を始めました。"
+    header_titled: "✨ 新しい会話を始めました: {title}"
+  restart:
+    restarting: "♻ 再起動しています。60 秒以内に連絡がなければ、管理者に伝えてください。"
+  rollback:
+    not_enabled: "チェックポイントは有効になっていません。使いたい場合は管理者に伝えてください。"
+  shared:
+    history_unreadable: "⚠️ 現在この会話の履歴を読み取れません(以前のメッセージは残っていますが読み込めません)。/new で新しく始めるか、管理者に伝えてください。"
+  shutdown:
+    cron_interrupted: "⚠️ parataro が{action}のため、予約ジョブ '{job}' は途中で止まりました。今回の実行結果はありません。次回の予約で動き直します。すぐ動かしたい場合は管理者に伝えてください。"
+    notice_shutdown: "⚠️ parataro は止まっています — いまの作業は中断されます。戻ったら何かメッセージを送ってください。止まったところから再開を試みます。"
+    notice_restart: "⚠️ parataro は再起動しています — いまの作業は中断されます。戻ったら何かメッセージを送ってください。止まったところから再開を試みます。"
+  skills:
+    disabled: "**{name}** スキルは入っていますが無効です。有効にしたいときは管理者に伝えてください。"
+    not_installed: "**{name}** スキルはありますがまだ入っていません。入れたいときは管理者に伝えてください(名前: `{install_name}`)。"
+    disabled_for_platform: "**{name}** スキルは {platform} では無効です。有効にしたいときは管理者に伝えてください。"
+    stacked_disabled: "この呼び出しに含まれる **{names}** スキルは {platform} では無効です。有効にしたいときは管理者に伝えてください。"
+    unknown_subcommand: "このプラットフォームでは不明な /skills サブコマンドです。使用可能: pending、approve <id>、reject <id>、diff <id>、approval <on|off>。(検索/インストールは管理者向けです。)"
+    diff_truncated: "\n… (省略 — 完全な diff は {pending_id}.json にあります)"
+  startup:
+    handoff_thread_title: "parataro — {title}"
+    online: "♻️ parataro がオンラインです。"
+    db_corrupt: "⚠️ 会話の保存先の破損を検出しました。メッセージが保存されない可能性があります。\n場所: {db_path}\nバックアップ: {backups_dir}/\nプロファイル: {profile_arg}\n管理者に伝えてください。"
+    db_fts_corrupt: "⚠️ 会話の保存先の検索インデックスが壊れているようです。メッセージ本文は無事ですが、直るまで保存されない可能性があります。管理者に伝えてください(プロファイル: {profile_arg})。"
+    db_then_restart: "{action} その後の再起動は管理者にお願いしてください(プロファイル: {profile_arg})。"
+  stop:
+    stopped_pending: "⚡ 止めました。まだ動き始めていませんでした — この会話を続けられます。"
+    stopped: "⚡ 止めました。この会話を続けられます。"
+    force_stopped_pending: "⚡ 強制的に止めました。まだ起き上がる途中でした — この会話を続けられます。"
+  session:
+    auto_reset_notice: "◐ 停止後に会話をリセットしました。履歴はクリアされました。\n/resume で以前の会話を見られます。\n"
+    auto_reset_context_exhausted: "\n\n🔄 会話を自動でリセットしました — 上限を超えてこれ以上圧縮できませんでした。次のメッセージから新しい会話が始まります。"
+  unauthorized:
+    admin_only_none: "ここでは使えるコマンドがありません。使いたいときは管理者に伝えてください。"
+    action_notice: "このボット({platform})は非公開で、あなたは許可リストに入っていません。使いたい場合は管理者に伝えてください。"
+    owner_notice: "未承認の {platform} ユーザー {who} からのメッセージを破棄しました。本人または信頼できる相手であれば、{allowlist}。受け入れ方を変えたい場合は管理者に伝えてください(設定: {home})。"
+    owner_hint_env: "管理者に {env_var} への追加を伝えてください({home})"
+    owner_hint_generic: "このプラットフォームの許可ユーザーリストへの追加を管理者に伝えてください"
+  update:
+    managed_action: "parataro の更新"
+    starting: "🔄 parataro の更新を始めます… 進捗をここに表示します。"
+    finished: "✅ parataro の更新が終わりました。"
+    finished_success: "✅ parataro の更新が完了しました。"
+    failed_notice: "❌ parataro の更新に失敗しました。前のまま動いています。もう一度 /update を試すか、管理者に伝えてください。"
+    timed_out: "❌ parataro の更新は 30 分で止まりました。"
+    platform_not_messaging: "✗ /update は Slack などのチャットからだけ使えます。"
+    hermes_cmd_not_found: "✗ 更新コマンドが見つかりませんでした。管理者に伝えてください。"
+    not_applicable: "✗ このインストール方法 ({method}) では parataro を更新できません。\n更新方法: {command}"
+  verbose:
+    not_enabled: "`/verbose` はここでは有効になっていません。使いたい場合は管理者に伝えてください。"
+    mode_log: "⚙️ ツール進捗: **LOG** — チャットには表示せず、ツール呼び出しをログに記録します。"
+platform:
+  shared:
+    approval_expired: "⌛ 確認の有効期限が切れました — 実行されませんでした(期限切れか、すでに処理済みです)。"
+    handoff:
+      default_name: "会話"
+  slack:
+    approval:
+      fallback_text: "⚠️ 次の操作の確認が必要です: {command}"
+      resolved_once: "✅ {user} さんが実行を許可しました"
+      resolved_session: "✅ {user} さんが実行を許可しました"
+      resolved_always: "✅ {user} さんが実行を許可しました"
+      resolved_deny: "🚫 {user} さんが取りやめました"
+    confirm:
+      default_title: "確認"
+      approve_once: "一度だけ許可"
+      always_approve: "いつも許可"
+      cancel: "やめる"
+      resolved_always: "🔒 {user} さんがいつも許可しました"
+      resolved_cancel: "🚫 {user} さんがやめました"
+    status:
+      thinking: "考えています…"
+    task_card:
+      title: "parataro が作業中"
+    handoff:
+      seed: ":thread: parataro ハンドオフ — *{name}*"
+slash:
+  busy:
+    description: "parataro の対応中にメッセージをどう扱うかを制御"
+  discard:
+    description: "再起動で失われたターンを捨てて、このチャットの続きを再開します"
+  goal:
+    description: "達成までターンをまたいで parataro が取り組む継続目標を設定"
+  hermes:
+    description: "parataro と会話するか、サブコマンドを実行"
+  plan:
+    description: "何も実行せずに markdown の実装計画を書き出す"
+  quit:
+    description: "終了する(--delete で会話履歴も削除)"
+  reload-skills:
+    description: "スキルフォルダを再スキャンし、新規インストールまたは削除されたスキルを検出"
+  snapshot:
+    description: "設定と状態のスナップショットを作成または復元"
+  update:
+    description: "parataro を最新バージョンに更新"
+  version:
+    description: "parataro のバージョンを表示"
+  wake:
+    description: "ウェイクワードのリスナーを切り替え"
+  new:
+    description: "新しい会話を始める"
+  category:
+    session: "会話"

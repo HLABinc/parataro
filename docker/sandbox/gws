@@ -1,0 +1,6 @@
+#!/bin/sh
+# 本物の gws に smkt.concierge の短期トークンを渡して呼ぶ(--version/--help はトークン不要)
+case "${1:-}" in --version|-V|--help|-h|help|schema) exec /opt/gws/gws "$@" ;; esac
+GOOGLE_WORKSPACE_CLI_TOKEN=$(google-token) || exit 1
+export GOOGLE_WORKSPACE_CLI_TOKEN
+exec /opt/gws/gws "$@"

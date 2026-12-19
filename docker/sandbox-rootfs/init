@@ -1,0 +1,22 @@
+#!/bin/busybox sh
+set -eu
+export PATH=/bin
+umask 022
+mount -t devtmpfs devtmpfs /dev
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t tmpfs -o nosuid,nodev,mode=755 tmpfs /run
+mount -t ext4 -o rw,noatime,discard /dev/vda /mnt
+# The initramfs becomes a lower layer; remount it before /proc moves away,
+# because mount reads /proc/mounts to list the current mounts.
+mount -o remount,ro /
+for dir in dev proc sys run; do mount --move "/$dir" "/mnt/$dir"; done
+mkdir -p /mnt/run/kw-lower
+cd /mnt
+pivot_root . run/kw-lower
+cd /
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8 TZ=Asia/Tokyo PARATARO_TOKEN_URL=http://google-token:8080/token
+/run/kw-lower/kw/layer/usr/lib/kw/rc
+/usr/local/bin/box-agent --setup
+exec /usr/bin/tini -- /usr/local/bin/box-agent

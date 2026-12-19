@@ -1,0 +1,5 @@
+#!/command/with-contenv sh
+# parataro-core を hermes 権限で動かす。ソケット置き場は本人だけが触れる 0700。
+set -eu
+install -d -o hermes -g hermes -m 0700 /run/parataro-core
+exec s6-setuidgid hermes /usr/local/bin/parataro-core

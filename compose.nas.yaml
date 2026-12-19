@@ -1,0 +1,46 @@
+# NAS(DS920+, amd64)の差分。compose.yaml に重ねる。
+#   sudo -n /usr/local/bin/docker compose --env-file .env -f compose.yaml -f compose.nas.yaml ...
+# .env に PARATARO_DATA=/volume1/docker/parataro と OPENCODEX_API_AUTH_TOKEN を置く。
+services:
+  gateway:
+    environment:
+      # Hermes は $HERMES_HOME/.env を override=True で読むので、NAS では .env の
+      # PARATARO_MODEL_BASE_URL / LAKE_MCP_URL も同じ値にしておく。
+      PARATARO_MODEL_BASE_URL: http://opencodex:10100/v1
+      LAKE_MCP_URL: http://lake-mcp:8130/mcp
+    networks:
+      parataro-gw: {}
+      askbot-net: {}
+
+  boxd:
+    # NAS はメモリが少ないので同時ゲストを 2 に抑える(設計の「資源と寿命」)。
+    environment:
+      BOXD_MAX_GUESTS: ${BOXD_MAX_GUESTS:-2}
+
+  # deploy/nas-ship-images.sh が Mac で clone した文脈を搬入し、NAS の BuildKit で組む。
+  opencodex:
+    image: parataro-dev/opencodex:2.100.22
+    pull_policy: never
+    environment:
+      # 0.0.0.0 で待つので admission トークンが必須。gateway は docs/deploy.md で作る
+      # 専用クライアントキー($HERMES_HOME/.env の PARATARO_MODEL_API_KEY)を使う。
+      OPENCODEX_API_AUTH_TOKEN: ${OPENCODEX_API_AUTH_TOKEN:?set OPENCODEX_API_AUTH_TOKEN in .env}
+    volumes:
+      - opencodex-data:/home/bun/.opencodex
+      - opencodex-codex:/home/bun/.codex
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [parataro-gw]
+
+volumes:
+  opencodex-data: {}
+  opencodex-codex: {}
+
+networks:
+  # ask bot の lake-mcp が居る網。NAS で既にある前提。
+  askbot-net:
+    external: true

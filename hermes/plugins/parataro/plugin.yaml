@@ -1,0 +1,31 @@
+name: parataro
+version: 0.1.0
+description: シモキタカレッジ試験版エージェント。実行コンテキストの確定、Canvas・投稿・見回り・記録・使用量の道具。
+author: HLAB
+provides_tools:
+  - parataro_canvas_read
+  - parataro_delivery_prefs
+  - parataro_canvas_write
+  - parataro_canvas_create
+  - parataro_post
+  - parataro_post_edit
+  - parataro_post_delete
+  - parataro_react
+  - parataro_thread_read
+  - parataro_file_fetch
+  - parataro_patrol_set
+  - parataro_timer_set
+  - parataro_timer_cancel
+  - parataro_timer_list
+  - parataro_note
+  - parataro_my_records
+provides_hooks:
+  - pre_gateway_dispatch
+  - pre_llm_call
+  - pre_tool_call
+  - post_tool_call
+  - post_api_request
+  - post_approval_response
+  - on_session_end
+requires_env:
+  - SLACK_BOT_TOKEN

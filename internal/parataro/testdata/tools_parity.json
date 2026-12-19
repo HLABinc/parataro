@@ -1,0 +1,1830 @@
+{
+ "notes": "Generated from hermes/plugins/parataro/__init__.py (real tool handlers) by a read-only python3 -I run with urllib Slack HTTP stubbed and time frozen. No network. Do not hand-edit.",
+ "now": 1800000000.5,
+ "env": {
+  "PARATARO_SHARED_CANVASES": "Fexpense, Fx",
+  "PARATARO_DELIVERY_HEADING": "届け方"
+ },
+ "setup": [
+  {
+   "sql": "INSERT INTO canvases(owner,canvas_id,role,created_at) VALUES(?,?,?,?)",
+   "args": [
+    "U1",
+    "Fpersonal",
+    "personal",
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO canvases(owner,canvas_id,role,created_at) VALUES(?,?,?,?)",
+   "args": [
+    "U2",
+    "Fotherperson",
+    "personal",
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO canvases(owner,canvas_id,role,created_at) VALUES(?,?,?,?)",
+   "args": [
+    "C1",
+    "Fspace",
+    "space",
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
+   "args": [
+    "j-u1",
+    "C1",
+    "T1",
+    "U1",
+    "u1 task",
+    1800000100.0,
+    1800000000.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
+   "args": [
+    "j-c1",
+    "C1",
+    null,
+    "U2",
+    "space task",
+    1800000200.0,
+    1800000000.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
+   "args": [
+    "j-u2",
+    "C2",
+    null,
+    "U2",
+    "other task",
+    1800000300.0,
+    1800000000.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO timers(job_id,space,thread_ts,requester,task,due_at,created_at) VALUES(?,?,?,?,?,?,?)",
+   "args": [
+    "j-u1-dm",
+    null,
+    null,
+    "U1",
+    "dm task",
+    1800000400.0,
+    1800000000.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases,tools,tokens_in,tokens_out,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+   "args": [
+    "r-old",
+    1799999900.0,
+    "message",
+    "public_channel",
+    "C1",
+    "U2",
+    "T1",
+    "[]",
+    "[]",
+    0,
+    0,
+    ""
+   ]
+  },
+  {
+   "sql": "INSERT INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases,tools,tokens_in,tokens_out,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+   "args": [
+    "r-recipient",
+    1799999950.0,
+    "message",
+    "public_channel",
+    "C1",
+    "U2",
+    "T2",
+    "[]",
+    "[]",
+    1,
+    2,
+    "recipient run"
+   ]
+  },
+  {
+   "sql": "INSERT INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases,tools,tokens_in,tokens_out,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+   "args": [
+    "r-mine",
+    1800000000.0,
+    "message",
+    "public_channel",
+    "C1",
+    "U1",
+    "T1",
+    "[{\"id\":\"Fpersonal\",\"role\":\"personal\",\"updated\":\"2026-12-03T04:05:44+0000\"}]",
+    "[\"parataro_thread_read\",\"parataro_post\"]",
+    10,
+    5,
+    "my note\nsecond"
+   ]
+  },
+  {
+   "sql": "INSERT INTO runs(id,started_at,trigger,kind,space,requester,thread_ts,canvases,tools,tokens_in,tokens_out,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+   "args": [
+    "r-newer-other",
+    1800000100.0,
+    "patrol",
+    "public_channel",
+    "C1",
+    "U2",
+    null,
+    "[]",
+    "[]",
+    0,
+    0,
+    ""
+   ]
+  },
+  {
+   "sql": "INSERT INTO posts(channel,ts,run_id,thread_ts,recipient,proactive,posted_at,deleted) VALUES(?,?,?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1799999960.000001",
+    "r-recipient",
+    "T2",
+    "U1",
+    0,
+    1799999960.0,
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO posts(channel,ts,run_id,thread_ts,recipient,proactive,posted_at,deleted) VALUES(?,?,?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1800000010.000001",
+    "r-mine",
+    "T1",
+    null,
+    1,
+    1800000010.0,
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO posts(channel,ts,run_id,thread_ts,recipient,proactive,posted_at,deleted) VALUES(?,?,?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1800000110.000001",
+    "r-newer-other",
+    null,
+    "U2",
+    1,
+    1800000110.0,
+    0
+   ]
+  },
+  {
+   "sql": "INSERT INTO reactions(channel,ts,user,reaction,added,at) VALUES(?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1799999960.000001",
+    "U1",
+    "white_check_mark",
+    1,
+    1799999970.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO reactions(channel,ts,user,reaction,added,at) VALUES(?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1800000010.000001",
+    "U2",
+    "+1",
+    1,
+    1800000020.0
+   ]
+  },
+  {
+   "sql": "INSERT INTO reactions(channel,ts,user,reaction,added,at) VALUES(?,?,?,?,?,?)",
+   "args": [
+    "C1",
+    "1800000010.000001",
+    "U3",
+    "eyes",
+    0,
+    1800000021.0
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "name": "canvas_read personal",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fpersonal"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": true,
+    "id": "Fpersonal",
+    "updated": "2026-12-03T13:05:44+0900",
+    "chars": 31,
+    "permalink": "https://slack.com/files/Fpersonal",
+    "content": "# 個人メモ\n\n本文テスト\n## 届け方\n- 個人への届け方\n"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fpersonal"
+     },
+     "response": {
+      "ok": true,
+      "file": {
+       "id": "Fpersonal",
+       "updated": 1796270744.738879,
+       "permalink": "https://slack.com/files/Fpersonal"
+      }
+     }
+    },
+    {
+     "method": "canvases.getContent",
+     "form": false,
+     "params": {
+      "canvas_id": "Fpersonal",
+      "content_type": "markdown"
+     },
+     "response": {
+      "ok": true,
+      "content": "# 個人メモ\n\n本文テスト\n## 届け方\n- 個人への届け方\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "canvas_read shared env",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fexpense"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": true,
+    "id": "Fexpense",
+    "updated": "2026-12-03T13:05:44+0900",
+    "chars": 9,
+    "permalink": null,
+    "content": "経費フォームの手順"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fexpense"
+     },
+     "response": {
+      "ok": true,
+      "file": {
+       "id": "Fexpense",
+       "updated": 1796270744.0
+      }
+     }
+    },
+    {
+     "method": "canvases.getContent",
+     "form": false,
+     "params": {
+      "canvas_id": "Fexpense",
+      "content_type": "markdown"
+     },
+     "response": {
+      "ok": true,
+      "content": "経費フォームの手順"
+     }
+    }
+   ]
+  },
+  {
+   "name": "canvas_read undecided denied",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fother"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": false
+   },
+   "slack": []
+  },
+  {
+   "name": "canvas_read timestamp fallback",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fspace"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": true,
+    "id": "Fspace",
+    "updated": "2026-12-03T13:05:44+0900",
+    "chars": 8,
+    "permalink": "https://slack.com/files/Fspace",
+    "content": "# CoC\n本文"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fspace"
+     },
+     "response": {
+      "ok": true,
+      "file": {
+       "id": "Fspace",
+       "timestamp": 1796270744.738879,
+       "permalink": "https://slack.com/files/Fspace"
+      }
+     }
+    },
+    {
+     "method": "canvases.getContent",
+     "form": false,
+     "params": {
+      "canvas_id": "Fspace",
+      "content_type": "markdown"
+     },
+     "response": {
+      "ok": true,
+      "content": "# CoC\n本文"
+     }
+    }
+   ]
+  },
+  {
+   "name": "canvas_read file meta slack error",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fpersonal"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "error": "Slack: file_not_found"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fpersonal"
+     },
+     "response": {
+      "ok": false,
+      "error": "file_not_found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "canvas_read content slack error",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fpersonal"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "error": "Slack: missing_scope"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fpersonal"
+     },
+     "response": {
+      "ok": true,
+      "file": {
+       "id": "Fpersonal",
+       "updated": 1796270744.738879
+      }
+     }
+    },
+    {
+     "method": "canvases.getContent",
+     "form": false,
+     "params": {
+      "canvas_id": "Fpersonal",
+      "content_type": "markdown"
+     },
+     "response": {
+      "ok": false,
+      "error": "missing_scope"
+     }
+    }
+   ]
+  },
+  {
+   "name": "canvas_read missing context denied",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fpersonal"
+   },
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  },
+  {
+   "name": "canvas_read empty session denied",
+   "tool": "parataro_canvas_read",
+   "args": {
+    "canvas_id": "Fpersonal"
+   },
+   "context": {
+    "session_id": "",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  },
+  {
+   "name": "delivery_prefs other person section",
+   "tool": "parataro_delivery_prefs",
+   "args": {
+    "user_id": "U2"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": true,
+    "section": "## 届け方\n- DM で\n### 細かい\n- 夜はなし"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fotherperson"
+     },
+     "response": {
+      "ok": true,
+      "file": {
+       "id": "Fotherperson",
+       "updated": 1796270744.738879
+      }
+     }
+    },
+    {
+     "method": "canvases.getContent",
+     "form": false,
+     "params": {
+      "canvas_id": "Fotherperson",
+      "content_type": "markdown"
+     },
+     "response": {
+      "ok": true,
+      "content": "# U2 のメモ\n前文\n## 届け方\n- DM で\n### 細かい\n- 夜はなし\n## 秘密\n- 見せない\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "delivery_prefs no canvas",
+   "tool": "parataro_delivery_prefs",
+   "args": {
+    "user_id": "U999"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": false
+   },
+   "slack": []
+  },
+  {
+   "name": "delivery_prefs invalid user id",
+   "tool": "parataro_delivery_prefs",
+   "args": {
+    "user_id": "u2"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "found": false
+   },
+   "slack": []
+  },
+  {
+   "name": "delivery_prefs missing context denied",
+   "tool": "parataro_delivery_prefs",
+   "args": {
+    "user_id": "U2"
+   },
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  },
+  {
+   "name": "delivery_prefs slack error",
+   "tool": "parataro_delivery_prefs",
+   "args": {
+    "user_id": "U2"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "error": "Slack: file_not_found"
+   },
+   "slack": [
+    {
+     "method": "files.info",
+     "form": true,
+     "params": {
+      "file": "Fotherperson"
+     },
+     "response": {
+      "ok": false,
+      "error": "file_not_found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read brief fields and truncation",
+   "tool": "parataro_thread_read",
+   "args": {
+    "thread_ts": "T1"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "channel": "C1",
+    "messages": [
+     {
+      "ts": "1800000010.000001",
+      "user": "U1",
+      "text": "短い発言",
+      "thread_ts": "T1",
+      "reply_count": 2,
+      "reactions": [
+       {
+        "name": "+1",
+        "count": 2,
+        "users": [
+         "U1",
+         "U2"
+        ]
+       },
+       {
+        "name": "eyes",
+        "count": null,
+        "users": null
+       }
+      ],
+      "files": [
+       {
+        "id": "F1",
+        "name": "a.txt",
+        "mimetype": "text/plain",
+        "size": 12
+       },
+       {
+        "id": "F2",
+        "name": null,
+        "mimetype": null,
+        "size": null
+       }
+      ]
+     },
+     {
+      "ts": "1800000011.000001",
+      "user": "B1",
+      "text": "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ"
+     },
+     {
+      "ts": "1800000012.000001",
+      "user": "U2",
+      "text": "スレッド返信",
+      "thread_ts": "T1"
+     }
+    ]
+   },
+   "slack": [
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T1",
+      "limit": "100"
+     },
+     "response": {
+      "ok": true,
+      "messages": [
+       {
+        "ts": "1800000010.000001",
+        "user": "U1",
+        "text": "短い発言",
+        "thread_ts": "T1",
+        "reply_count": 2,
+        "reactions": [
+         {
+          "name": "+1",
+          "count": 2,
+          "users": [
+           "U1",
+           "U2"
+          ]
+         },
+         {
+          "name": "eyes",
+          "count": null,
+          "users": null
+         }
+        ],
+        "files": [
+         {
+          "id": "F1",
+          "name": "a.txt",
+          "mimetype": "text/plain",
+          "size": 12
+         },
+         {
+          "id": "F2"
+         }
+        ]
+       },
+       {
+        "ts": "1800000011.000001",
+        "bot_id": "B1",
+        "text": "あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ",
+        "thread_ts": "1800000011.000001"
+       },
+       {
+        "ts": "1800000012.000001",
+        "user": "U2",
+        "text": "スレッド返信",
+        "thread_ts": "T1",
+        "reply_count": 0,
+        "reactions": [],
+        "files": []
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read history default days",
+   "tool": "parataro_thread_read",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "channel": "C1",
+    "messages": [
+     {
+      "ts": "1799900000.000001",
+      "user": "U1",
+      "text": "履歴"
+     }
+    ]
+   },
+   "slack": [
+    {
+     "method": "conversations.history",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "oldest": "1799913600.5",
+      "limit": "100"
+     },
+     "response": {
+      "ok": true,
+      "messages": [
+       {
+        "ts": "1799900000.000001",
+        "user": "U1",
+        "text": "履歴"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read history days arg",
+   "tool": "parataro_thread_read",
+   "args": {
+    "days": 3
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "channel": "C1",
+    "messages": []
+   },
+   "slack": [
+    {
+     "method": "conversations.history",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "oldest": "1799740800.5",
+      "limit": "100"
+     },
+     "response": {
+      "ok": true,
+      "messages": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read dm thread",
+   "tool": "parataro_thread_read",
+   "args": {
+    "thread_ts": "T9"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": [
+     "Fpersonal"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "channel": "D9",
+    "messages": []
+   },
+   "slack": [
+    {
+     "method": "conversations.open",
+     "form": false,
+     "params": {
+      "users": "U1"
+     },
+     "response": {
+      "ok": true,
+      "channel": {
+       "id": "D9"
+      }
+     }
+    },
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "D9",
+      "ts": "T9",
+      "limit": "100"
+     },
+     "response": {
+      "ok": true,
+      "messages": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read split view history",
+   "tool": "parataro_thread_read",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "split_view",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": "C9",
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C9",
+    "can_post_to_space": false,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": true,
+    "channel": "C9",
+    "messages": []
+   },
+   "slack": [
+    {
+     "method": "conversations.history",
+     "form": true,
+     "params": {
+      "channel": "C9",
+      "oldest": "1799913600.5",
+      "limit": "100"
+     },
+     "response": {
+      "ok": true,
+      "messages": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "thread_read split view non-member denied",
+   "tool": "parataro_thread_read",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "split_view",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": "C9",
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": false,
+    "error": "この実行で読める Space がありません"
+   },
+   "slack": []
+  },
+  {
+   "name": "thread_read dm missing requester denied",
+   "tool": "parataro_thread_read",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": null,
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": null,
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": false,
+    "error": "この実行で読める Space がありません"
+   },
+   "slack": []
+  },
+  {
+   "name": "thread_read missing context denied",
+   "tool": "parataro_thread_read",
+   "args": {},
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  },
+  {
+   "name": "thread_read slack error",
+   "tool": "parataro_thread_read",
+   "args": {
+    "thread_ts": "T1"
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "error": "Slack: not_in_channel"
+   },
+   "slack": [
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T1",
+      "limit": "100"
+     },
+     "response": {
+      "ok": false,
+      "error": "not_in_channel"
+     }
+    }
+   ]
+  },
+  {
+   "name": "timer_list space and requester",
+   "tool": "parataro_timer_list",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "timers": [
+     {
+      "job_id": "j-u1",
+      "space": "C1",
+      "thread_ts": "T1",
+      "task": "u1 task"
+     },
+     {
+      "job_id": "j-c1",
+      "space": "C1",
+      "thread_ts": null,
+      "task": "space task"
+     },
+     {
+      "job_id": "j-u1-dm",
+      "space": null,
+      "thread_ts": null,
+      "task": "dm task"
+     }
+    ]
+   },
+   "slack": []
+  },
+  {
+   "name": "timer_list scheduled space only",
+   "tool": "parataro_timer_list",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "scheduled",
+    "requester": null,
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": null,
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": true,
+    "timers": [
+     {
+      "job_id": "j-u1",
+      "space": "C1",
+      "thread_ts": "T1",
+      "task": "u1 task"
+     },
+     {
+      "job_id": "j-c1",
+      "space": "C1",
+      "thread_ts": null,
+      "task": "space task"
+     }
+    ]
+   },
+   "slack": []
+  },
+  {
+   "name": "timer_list dm requester only",
+   "tool": "parataro_timer_list",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "dm",
+    "requester": "U1",
+    "space": null,
+    "chat_id": "D1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": null,
+    "can_post_to_space": false,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": true,
+    "timers": [
+     {
+      "job_id": "j-u1",
+      "space": "C1",
+      "thread_ts": "T1",
+      "task": "u1 task"
+     },
+     {
+      "job_id": "j-u1-dm",
+      "space": null,
+      "thread_ts": null,
+      "task": "dm task"
+     }
+    ]
+   },
+   "slack": []
+  },
+  {
+   "name": "timer_list missing context denied",
+   "tool": "parataro_timer_list",
+   "args": {},
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  },
+  {
+   "name": "user_email email without context",
+   "tool": "parataro_user_email",
+   "args": {
+    "user_id": "U1"
+   },
+   "context": null,
+   "result": {
+    "ok": true,
+    "email": "u1@example.com"
+   },
+   "slack": [
+    {
+     "method": "users.info",
+     "form": true,
+     "params": {
+      "user": "U1"
+     },
+     "response": {
+      "ok": true,
+      "user": {
+       "profile": {
+        "email": "u1@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "user_email no email",
+   "tool": "parataro_user_email",
+   "args": {
+    "user_id": "U2"
+   },
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "メールアドレスを取得できませんでした"
+   },
+   "slack": [
+    {
+     "method": "users.info",
+     "form": true,
+     "params": {
+      "user": "U2"
+     },
+     "response": {
+      "ok": true,
+      "user": {
+       "profile": {}
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "user_email slack error becomes missing email",
+   "tool": "parataro_user_email",
+   "args": {
+    "user_id": "U3"
+   },
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "メールアドレスを取得できませんでした"
+   },
+   "slack": [
+    {
+     "method": "users.info",
+     "form": true,
+     "params": {
+      "user": "U3"
+     },
+     "response": {
+      "ok": false,
+      "error": "user_not_found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "user_email empty arg",
+   "tool": "parataro_user_email",
+   "args": {},
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "メールアドレスを取得できませんでした"
+   },
+   "slack": [
+    {
+     "method": "users.info",
+     "form": true,
+     "params": {
+      "user": ""
+     },
+     "response": {
+      "ok": false,
+      "error": "user_not_found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "my_records own and recipient",
+   "tool": "parataro_my_records",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "personal_canvas": "Fpersonal",
+    "runs": [
+     {
+      "id": "r-mine",
+      "started_at": "2027-01-15T17:00:00+0900",
+      "trigger": "message",
+      "kind": "public_channel",
+      "space": "C1",
+      "requester": "U1",
+      "thread_ts": "T1",
+      "canvases": "[{\"id\":\"Fpersonal\",\"role\":\"personal\",\"updated\":\"2026-12-03T04:05:44+0000\"}]",
+      "tools": "[\"parataro_thread_read\",\"parataro_post\"]",
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "note": "my note\nsecond",
+      "posts": [
+       {
+        "channel": "C1",
+        "ts": "1800000010.000001",
+        "thread_ts": "T1",
+        "recipient": null,
+        "proactive": 1,
+        "deleted": 0,
+        "reactions": [
+         {
+          "user": "U2",
+          "reaction": "+1",
+          "added": 1
+         },
+         {
+          "user": "U3",
+          "reaction": "eyes",
+          "added": 0
+         }
+        ],
+        "replies": [
+         {
+          "ts": "1800000011.000001",
+          "user": "U2"
+         },
+         {
+          "ts": "1800000013.000001",
+          "user": null
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "r-recipient",
+      "started_at": "2027-01-15T16:59:10+0900",
+      "trigger": "message",
+      "kind": "public_channel",
+      "space": "C1",
+      "requester": "U2",
+      "thread_ts": "T2",
+      "canvases": "[]",
+      "tools": "[]",
+      "tokens_in": 1,
+      "tokens_out": 2,
+      "note": "recipient run",
+      "posts": [
+       {
+        "channel": "C1",
+        "ts": "1799999960.000001",
+        "thread_ts": "T2",
+        "recipient": "U1",
+        "proactive": 0,
+        "deleted": 0,
+        "reactions": [
+         {
+          "user": "U1",
+          "reaction": "white_check_mark",
+          "added": 1
+         }
+        ],
+        "replies": []
+       }
+      ]
+     }
+    ]
+   },
+   "slack": [
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T1",
+      "limit": "50"
+     },
+     "response": {
+      "ok": true,
+      "messages": [
+       {
+        "ts": "1800000010.000001",
+        "user": "U1",
+        "text": "same ts"
+       },
+       {
+        "ts": "1800000011.000001",
+        "user": "U2",
+        "text": "human reply"
+       },
+       {
+        "ts": "1800000012.000001",
+        "user": "UBOT",
+        "text": "bot reply"
+       },
+       {
+        "ts": "1800000013.000001",
+        "text": "no user"
+       }
+      ]
+     }
+    },
+    {
+     "method": "auth.test",
+     "form": false,
+     "params": {},
+     "response": {
+      "ok": true,
+      "user_id": "UBOT"
+     }
+    },
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T2",
+      "limit": "50"
+     },
+     "response": {
+      "ok": true,
+      "messages": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "my_records limit one",
+   "tool": "parataro_my_records",
+   "args": {
+    "limit": 1
+   },
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "personal_canvas": "Fpersonal",
+    "runs": [
+     {
+      "id": "r-mine",
+      "started_at": "2027-01-15T17:00:00+0900",
+      "trigger": "message",
+      "kind": "public_channel",
+      "space": "C1",
+      "requester": "U1",
+      "thread_ts": "T1",
+      "canvases": "[{\"id\":\"Fpersonal\",\"role\":\"personal\",\"updated\":\"2026-12-03T04:05:44+0000\"}]",
+      "tools": "[\"parataro_thread_read\",\"parataro_post\"]",
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "note": "my note\nsecond",
+      "posts": [
+       {
+        "channel": "C1",
+        "ts": "1800000010.000001",
+        "thread_ts": "T1",
+        "recipient": null,
+        "proactive": 1,
+        "deleted": 0,
+        "reactions": [
+         {
+          "user": "U2",
+          "reaction": "+1",
+          "added": 1
+         },
+         {
+          "user": "U3",
+          "reaction": "eyes",
+          "added": 0
+         }
+        ],
+        "replies": [
+         {
+          "ts": "1800000011.000001",
+          "user": "U2"
+         },
+         {
+          "ts": "1800000013.000001",
+          "user": null
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "slack": [
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T1",
+      "limit": "50"
+     },
+     "response": {
+      "ok": true,
+      "messages": [
+       {
+        "ts": "1800000010.000001",
+        "user": "U1",
+        "text": "same ts"
+       },
+       {
+        "ts": "1800000011.000001",
+        "user": "U2",
+        "text": "human reply"
+       },
+       {
+        "ts": "1800000012.000001",
+        "user": "UBOT",
+        "text": "bot reply"
+       },
+       {
+        "ts": "1800000013.000001",
+        "text": "no user"
+       }
+      ]
+     }
+    },
+    {
+     "method": "auth.test",
+     "form": false,
+     "params": {},
+     "response": {
+      "ok": true,
+      "user_id": "UBOT"
+     }
+    }
+   ]
+  },
+  {
+   "name": "my_records replies slack error swallowed",
+   "tool": "parataro_my_records",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "public_channel",
+    "requester": "U1",
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": "U1",
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": [
+     "Fpersonal",
+     "Fspace"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "personal_canvas": "Fpersonal",
+    "runs": [
+     {
+      "id": "r-mine",
+      "started_at": "2027-01-15T17:00:00+0900",
+      "trigger": "message",
+      "kind": "public_channel",
+      "space": "C1",
+      "requester": "U1",
+      "thread_ts": "T1",
+      "canvases": "[{\"id\":\"Fpersonal\",\"role\":\"personal\",\"updated\":\"2026-12-03T04:05:44+0000\"}]",
+      "tools": "[\"parataro_thread_read\",\"parataro_post\"]",
+      "tokens_in": 10,
+      "tokens_out": 5,
+      "note": "my note\nsecond",
+      "posts": [
+       {
+        "channel": "C1",
+        "ts": "1800000010.000001",
+        "thread_ts": "T1",
+        "recipient": null,
+        "proactive": 1,
+        "deleted": 0,
+        "reactions": [
+         {
+          "user": "U2",
+          "reaction": "+1",
+          "added": 1
+         },
+         {
+          "user": "U3",
+          "reaction": "eyes",
+          "added": 0
+         }
+        ],
+        "replies": []
+       }
+      ]
+     },
+     {
+      "id": "r-recipient",
+      "started_at": "2027-01-15T16:59:10+0900",
+      "trigger": "message",
+      "kind": "public_channel",
+      "space": "C1",
+      "requester": "U2",
+      "thread_ts": "T2",
+      "canvases": "[]",
+      "tools": "[]",
+      "tokens_in": 1,
+      "tokens_out": 2,
+      "note": "recipient run",
+      "posts": [
+       {
+        "channel": "C1",
+        "ts": "1799999960.000001",
+        "thread_ts": "T2",
+        "recipient": "U1",
+        "proactive": 0,
+        "deleted": 0,
+        "reactions": [
+         {
+          "user": "U1",
+          "reaction": "white_check_mark",
+          "added": 1
+         }
+        ],
+        "replies": []
+       }
+      ]
+     }
+    ]
+   },
+   "slack": [
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T1",
+      "limit": "50"
+     },
+     "response": {
+      "ok": false,
+      "error": "channel_not_found"
+     }
+    },
+    {
+     "method": "conversations.replies",
+     "form": true,
+     "params": {
+      "channel": "C1",
+      "ts": "T2",
+      "limit": "50"
+     },
+     "response": {
+      "ok": false,
+      "error": "channel_not_found"
+     }
+    }
+   ]
+  },
+  {
+   "name": "my_records no requester denied",
+   "tool": "parataro_my_records",
+   "args": {},
+   "context": {
+    "session_id": "s1",
+    "kind": "scheduled",
+    "requester": null,
+    "space": "C1",
+    "chat_id": "C1",
+    "thread_ts": null,
+    "viewing": null,
+    "personal_canvas_owner": null,
+    "space_canvas_of": "C1",
+    "can_post_to_space": true,
+    "readable_canvas_ids": []
+   },
+   "result": {
+    "ok": false,
+    "error": "依頼者のいない実行では使えません"
+   },
+   "slack": []
+  },
+  {
+   "name": "my_records missing context denied",
+   "tool": "parataro_my_records",
+   "args": {},
+   "context": null,
+   "result": {
+    "ok": false,
+    "error": "この実行のコンテキストが確定していません"
+   },
+   "slack": []
+  }
+ ]
+}

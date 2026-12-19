@@ -1,0 +1,3 @@
+#!/bin/sh
+# smkt.concierge の1時間トークンを出す。API を直接呼ぶときは: curl -H "Authorization: Bearer $(google-token)" ...
+exec curl -sS --fail-with-body --max-time 30 "${PARATARO_TOKEN_URL:-http://parataro-google-token:8080/token}"
