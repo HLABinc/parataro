@@ -1,0 +1,142 @@
+# parataro の本番構成。Mac は compose.mac.yaml、NAS は compose.nas.yaml を重ねる。
+# 設計は docs/box-design.md、手順は docs/deploy.md。
+#
+# 値の出どころ:
+#   .env(このディレクトリ)        … PARATARO_DATA、BOXD_*、PARATARO_TAG、PARATARO_OPS_CHANNEL
+#   $PARATARO_DATA/home/.env      … Slack・モデル・lake の秘密(Hermes が override=True で読む)
+#   $PARATARO_DATA/secrets/       … Google サービスアカウント鍵(google-token だけが RO で読む)
+name: parataro
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/gateway/Dockerfile
+    image: parataro-dev/gateway:${PARATARO_TAG:-dev}
+    command: ["gateway", "run", "--accept-hooks", "--no-supervise"]
+    environment:
+      HERMES_HOME: ${PARATARO_DATA:-/var/lib/parataro}/home
+      HERMES_WRITE_SAFE_ROOT: ${PARATARO_DATA:-/var/lib/parataro}/home
+      TMPDIR: ${PARATARO_DATA:-/var/lib/parataro}/home/tmp
+      HERMES_DOCKER_BINARY: /usr/local/bin/parataro-box
+      TZ: Asia/Tokyo
+      # Mac だけ compose.mac.yaml が 1 にする(127.0.0.1:20100 -> host.docker.internal:10100)。
+      PARATARO_MODEL_RELAY: "0"
+    volumes:
+      # home は boxd と同じ絶対パス。Hermes が -v で渡す元を boxd がそのまま開けるようにする。
+      - ${PARATARO_DATA:-/var/lib/parataro}/home:${PARATARO_DATA:-/var/lib/parataro}/home
+      - boxsock:/run/parataro-box
+    shm_size: 1g
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      # hermes gateway status は止まっていても 0 を返すので、文言で判定する。
+      test: ["CMD-SHELL", "hermes gateway status 2>/dev/null | grep -q 'Gateway is running'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    logging: *logging
+    networks: [parataro-gw]
+    depends_on:
+      boxd:
+        condition: service_healthy
+
+  boxd:
+    build:
+      context: .
+      dockerfile: docker/boxd/Dockerfile
+    image: parataro-dev/boxd:${PARATARO_TAG:-dev}
+    environment:
+      BOXD_NETWORK: parataro-box
+      BOXD_MOUNT_ROOTS: ${PARATARO_DATA:-/var/lib/parataro}/home
+      BOXD_MAX_GUESTS: ${BOXD_MAX_GUESTS:-4}
+      BOXD_MEMORY_MIB: ${BOXD_MEMORY_MIB:-1024}
+      BOXD_IDLE_SECONDS: ${BOXD_IDLE_SECONDS:-1800}
+    volumes:
+      - ${PARATARO_DATA:-/var/lib/parataro}/home:${PARATARO_DATA:-/var/lib/parataro}/home:ro
+      - boxsock:/run/parataro-box
+      # ゲストごとの差分ディスク(疎)。コンテナの書き込み層に溜めない。
+      - boxwork:/var/lib/boxd
+    # TCP の待受は無し。制御は boxsock の unix ソケットだけ(設計の「パスの約束」)。
+    restart: unless-stopped
+    logging: *logging
+    networks: [parataro-box]
+
+  google-token:
+    build:
+      context: .
+      dockerfile: docker/google-token/Dockerfile
+    image: parataro-dev/google-token:${PARATARO_TAG:-dev}
+    environment:
+      PARATARO_GOOGLE_KEY: /run/secrets/google-sa.json
+    volumes:
+      # 鍵はこのコンテナだけ。home には置かない。
+      - ${PARATARO_DATA:-/var/lib/parataro}/secrets:/run/secrets:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      parataro-box:
+        aliases: [google-token]
+
+  monitor:
+    build:
+      context: .
+      dockerfile: docker/monitor/Dockerfile
+    image: parataro-dev/monitor:${PARATARO_TAG:-dev}
+    environment:
+      HERMES_HOME: ${PARATARO_DATA:-/var/lib/parataro}/home
+      PARATARO_OPS_CHANNEL: ${PARATARO_OPS_CHANNEL:-}
+    volumes:
+      - ${PARATARO_DATA:-/var/lib/parataro}/home:${PARATARO_DATA:-/var/lib/parataro}/home:ro
+    restart: unless-stopped
+    # 監視役の健康 = parataro 本体の健康(monitor once は異常なら 1 を返す)。
+    healthcheck:
+      test: ["CMD", "/monitor", "once"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 120s
+    logging: *logging
+    networks: [parataro-gw]
+
+  guard:
+    build:
+      context: .
+      dockerfile: docker/guard/Dockerfile
+    image: parataro-dev/guard:${PARATARO_TAG:-dev}
+    environment:
+      GUARD_SUBNET: 172.31.250.0/24
+      GUARD_BRIDGE: br-parataro-box
+      GUARD_INTERVAL: "60"
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  boxsock: {}
+  boxwork: {}
+
+networks:
+  parataro-gw: {}
+  parataro-box:
+    name: parataro-box
+    driver: bridge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+    driver_opts:
+      com.docker.network.bridge.name: br-parataro-box

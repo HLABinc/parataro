@@ -1,0 +1,5 @@
+name: parataro-reactions
+description: リアクションを付いたままの形で parataro の記録に残す(コード6・7)。意味の読み取りはしない。
+events:
+  - reaction:added
+  - reaction:removed

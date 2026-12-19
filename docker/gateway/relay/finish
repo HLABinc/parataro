@@ -1,0 +1,4 @@
+#!/command/with-contenv sh
+# 中継を有効にしていない(NAS)ときは再起動しない。有効なときは落ちたら s6 に再起動させる。
+[ "${PARATARO_MODEL_RELAY:-0}" = 1 ] && exit 0
+exit 125

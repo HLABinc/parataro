@@ -1,0 +1,118 @@
+{
+  "time": 1796270744.738879,
+  "snapshot": {
+    "runs": [
+      {
+        "id": "run",
+        "started_at": 1796270744.738879,
+        "trigger": "message",
+        "kind": "public_channel",
+        "space": "C0123456789",
+        "requester": "U0REQ",
+        "thread_ts": "1794178409.925219",
+        "canvases": [
+          {
+            "id": "FABC",
+            "role": "space",
+            "updated": null
+          }
+        ],
+        "tools": [
+          "search",
+          "書く"
+        ],
+        "tokens_in": 15,
+        "tokens_out": 6,
+        "note": "first\nsecond\n行"
+      }
+    ],
+    "posts": [
+      {
+        "channel": "C0123456789",
+        "ts": "1796270744.738879",
+        "run_id": "run",
+        "thread_ts": "1794178409.925219",
+        "recipient": "U0REQ",
+        "proactive": 1,
+        "posted_at": 1796270744.738879,
+        "deleted": 0
+      }
+    ],
+    "reactions": [
+      {
+        "channel": "C0123456789",
+        "ts": "1796270744.738879",
+        "user": "U0REQ",
+        "reaction": "+1",
+        "added": 1,
+        "at": 1796270744.738879
+      },
+      {
+        "channel": "C0123456789",
+        "ts": "1796270744.738879",
+        "user": "U0REQ",
+        "reaction": "+1",
+        "added": 0,
+        "at": 1796270744.738879
+      }
+    ],
+    "patrols": [
+      {
+        "space": "C0123456789",
+        "job_id": "j1",
+        "every_minutes": 20,
+        "watermark": "0",
+        "reaction_watermark": 0.0,
+        "created_by": null,
+        "created_at": 1796270744.738879
+      }
+    ],
+    "timers": [
+      {
+        "job_id": "j2",
+        "space": null,
+        "thread_ts": null,
+        "requester": null,
+        "task": "later",
+        "due_at": 1796270744.738879,
+        "created_at": 1796270744.738879
+      }
+    ],
+    "usage_month": [
+      {
+        "month": "2026-12",
+        "space": "C0123456789",
+        "requester": "U0REQ",
+        "tokens_in": 15,
+        "tokens_out": 6
+      },
+      {
+        "month": "2026-12",
+        "space": "-",
+        "requester": "-",
+        "tokens_in": 3,
+        "tokens_out": 1
+      }
+    ]
+  },
+  "kv": {
+    "message": "日本語",
+    "count": 9007199254740993,
+    "nil": null
+  },
+  "month_total": 25,
+  "month_space": 21,
+  "proactive": {
+    "space": {
+      "last_24h": 1,
+      "last_7d": 1,
+      "latest": "2026-12-03T04:05:44+0000"
+    },
+    "recipient": {
+      "last_24h": 1,
+      "last_7d": 1,
+      "latest": "2026-12-03T04:05:44+0000"
+    }
+  },
+  "iso": "2026-12-03T04:05:44+0000"
+}

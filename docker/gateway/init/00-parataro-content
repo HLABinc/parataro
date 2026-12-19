@@ -1,0 +1,44 @@
+#!/command/with-contenv sh
+# 画像の内容を $HERMES_HOME へ配る(コンテナ起動時、Hermes が動き出す前)。
+# コード(プラグイン・フック・skills・文書)は毎回画像のものへ入れ替える。
+# 状態(config.yaml)は無ければ置くだけで、あとは触らない(プラグインが save_config で書くため)。
+set -eu
+
+home=${HERMES_HOME:-}
+src=${PARATARO_CONTENT_DIR:-/opt/parataro/home}
+case "$home" in
+    ''|/) echo '[parataro] HERMES_HOME が無いので配布を飛ばします' >&2; exit 0 ;;
+esac
+if [ ! -d "$src" ]; then
+    echo "[parataro] $src が無いので配布を飛ばします" >&2
+    exit 0
+fi
+
+as_hermes() { if [ "$(id -u)" = 0 ]; then s6-setuidgid hermes "$@"; else "$@"; fi; }
+
+mkdir -p "$home"
+chown hermes:hermes "$home" 2>/dev/null || true
+# TMPDIR は skills の一時コピー先。Hermes が起動する前に要る。
+as_hermes install -d -m 0700 "$home/tmp" "$home/plugins" "$home/skills" "$home/hooks"
+
+sync() {  # $1 正本のディレクトリ, $2 配り先(中身を重ねる。余分なファイルは消さない)
+    as_hermes install -d "$2"
+    as_hermes cp -a "$1/." "$2/"
+}
+
+[ -f "$home/config.yaml" ] || as_hermes cp -f "$src/config.yaml" "$home/config.yaml"
+as_hermes cp -f "$src/SOUL.md" "$home/SOUL.md"
+sync "$src/locales" "$home/locales"
+sync "$src/parataro" "$home/parataro"
+for d in "$src"/skills/*/; do
+    [ -d "$d" ] || continue
+    sync "$d" "$home/skills/$(basename "$d")"
+done
+sync "$src/plugins/parataro" "$home/plugins/parataro"
+sync "$src/plugins/google-meet" "$home/plugins/google-meet"
+if [ -f "$src/plugins/.install-metadata.json" ]; then
+    as_hermes cp -f "$src/plugins/.install-metadata.json" "$home/plugins/.install-metadata.json"
+fi
+sync "$src/hooks/parataro-reactions" "$home/hooks/parataro-reactions"
+
+echo "[parataro] 画像の内容を $home へ配りました"

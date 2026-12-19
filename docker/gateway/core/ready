@@ -1,0 +1,13 @@
+#!/command/with-contenv sh
+# parataro-core のソケットができるまで最大10秒待つ。できなければ起動失敗として知らせる。
+set -eu
+sock=${PARATARO_CORE_SOCKET:-/run/parataro-core/core.sock}
+i=0
+while [ ! -S "$sock" ]; do
+    i=$((i + 1))
+    if [ "$i" -ge 100 ]; then
+        echo "parataro-core: socket $sock not ready after 10s" >&2
+        exit 1
+    fi
+    sleep 0.1
+done

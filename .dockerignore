@@ -1,0 +1,11 @@
+# ビルド文脈はリポジトリ全体だが、実行時の状態と秘密は渡さない。
+.env
+.env.*
+.git
+run/
+out/
+__pycache__/
+*.pyc
+docs/
+tests/
+slack/

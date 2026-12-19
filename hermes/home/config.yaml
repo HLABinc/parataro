@@ -1,0 +1,125 @@
+# parataro 試験版の Hermes 設定。HERMES_HOME=$PARATARO_DATA/home で動かす(普段の ~/.hermes とは別)。
+# 秘密情報は $HERMES_HOME/.env に置く(docs/deploy.md)。
+
+_config_version: 54
+
+model:
+  default: "opencode-go/deepseek-v4.1-flash"  # Devin 解約のため。v4-flash は中継で拒否される。Claude のクォータと食い合わない
+  provider: "custom"
+  base_url: "${PARATARO_MODEL_BASE_URL}"
+  api_key: "${PARATARO_MODEL_API_KEY}"
+  supports_vision: true  # レシート画像を直接読む。中継に画像付きで送って答えが返ることを確認済み
+
+timezone: "Asia/Tokyo"
+
+# Slack に出す定型文は日本語(bundled ja.yaml + $HERMES_HOME/locales/ja.yaml の parataro 上書き)
+display:
+  language: ja
+
+# A1: Hermes 標準の記憶・会話検索・自動学習を止める。記憶は Canvas だけ。
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  nudge_interval: 0
+skills:
+  creation_nudge_interval: 0
+  write_approval: true
+  project_discovery: false
+curator:
+  enabled: false
+auxiliary:
+  background_review:
+    enabled: false
+agent:
+  disabled_toolsets: [memory, session_search, browser, computer_use, cronjob, delegation, image_gen, tts, kanban]
+
+# コード9: 館内の記録検索(ask bot の lake-mcp)。範囲は regex_search の types / channels / containers / from / to で渡す。
+# どの Space でどの範囲を使うかは CoC に書く(コードに書かない)。
+mcp_servers:
+  lake:
+    url: "${LAKE_MCP_URL}"
+    headers:
+      Authorization: "Bearer ${LAKE_MCP_TOKEN}"
+    timeout: 60
+    tools:
+      prompts: false
+      resources: false
+
+# Slack 面で使える道具。シェル・ファイル・コード実行はサンドボックス(下の terminal:)の中だけ。汎用ブラウザは持たせない。
+# cron には持たせない(実行するたび本人以外の会話でも動くため)。
+platform_toolsets:
+  slack: [parataro, google_meet, web, vision, skills, todo, terminal, file, code_execution]  # clarify(選択肢ボタン)は使わない。調べて決める
+  cron: [parataro, web, vision, skills, todo]
+known_plugin_toolsets:
+  cron: [google_meet]  # プラグインの道具は一覧に書いても既定で混ざるため、cron では明示的に外す
+
+# シェルは会話ごとの使い捨て Docker コンテナ。イメージは docker/sandbox-rootfs/build.sh が作る。
+# ホストのパスは一切マウントしないので、Hermes は隔離された箱として扱う。
+terminal:
+  backend: docker
+  docker_image: parataro-sandbox:1
+  docker_network: true                       # ネットは必要(parataro-box。出口制限は compose の guard)
+  docker_extra_args: ["--network", "parataro-box"]  # boxd はこの名前と none 以外を拒否する
+  docker_mount_cwd_to_workspace: false
+  container_persistent: false                # 会話ごとに新しいコンテナを作り、会話が終われば消す
+  docker_persist_across_processes: false     # プロセスをまたいで箱を残さない(放置分は boxd の idle 回収も効く)
+  container_cpu: 1
+  container_memory: 1024                     # MB。pandas が動く程度
+  timeout: 180                               # 1コマンドの上限(秒)
+  lifetime_seconds: 1800                     # 放置されたサンドボックスを回収するまでの秒数
+
+# 危ないコマンドは人に聞く。Slack では依頼した本人(と管理者)だけが承認できる。
+approvals:
+  mode: manual
+  timeout: 300
+  cron_mode: deny                            # cron は誰も承認できないので常に拒否
+  approvers: []                              # 空 = 既定の「誰でも」ではなく、依頼者本人と管理者だけ
+
+# A3: スレッドもユーザーごとのセッションにする。グループ DM はプラグインがチャンネル扱いに直す。
+group_sessions_per_user: true
+thread_sessions_per_user: true
+
+plugins:
+  enabled: [parataro, google-meet]  # 同梱の旧版は有効にしない。旧名は将来の別名なので disabled に入れない
+  hook_callback_timeout: 60
+  auto_apply: false                          # v1.0 から既定が true。版は固定しているので勝手に更新させない
+
+# v1.0 は起動時に既定のプラグイン(hermes-mobile-app-connector)を取ってきて有効にする。必要なものはイメージに入れる。
+security:
+  allow_lazy_installs: false
+
+cron:
+  max_parallel_jobs: 4
+  allow_agent_scheduling: false
+
+sessions:
+  auto_prune: true
+  retention_days: 30
+
+slack:
+  require_mention: true
+  unauthorized_dm_behavior: "ignore"
+  reaction_triggers: false
+
+platforms:
+  slack:
+    allow_silence: true  # 自発実行や parataro_post の後の [SILENT] をそのまま黙らせる
+    extra:
+      reply_in_thread: true
+      unfurl_links: false
+      allow_bots: "none"
+      # 120人に Hermes の管理コマンドを見せない。管理者だけが全コマンドを使える。
+      # 承認プロンプトの応答も /approve /deny の実行扱いになるので、approvers: [] で本人と管理者に限る。
+      allow_admin_from: "${PARATARO_ADMINS}"
+      user_allowed_commands: [new, stop]
+      group_allow_admin_from: "${PARATARO_ADMINS}"
+      group_user_allowed_commands: [new, stop]
+      suggested_prompts:
+        title: "parataro"
+        prompts:
+          - {title: "私について何を覚えている?", message: "私について何を覚えている? 何に使った?"}
+          - {title: "リマインドして", message: "明日の朝9時に〇〇をリマインドして"}
+command_allowlist: []
+onboarding:
+  seen:
+    busy_input_prompt: true
